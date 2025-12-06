@@ -111,11 +111,16 @@ class ClipboardMonitor {
     }
 
     private func extractClipboardContent(changeCount: Int, sourceApp: (name: String, bundleID: String?)) {
+        // Debug: Check what types are available
+        if let types = pasteboard.types {
+            print("📋 Available types: \(types.map { $0.rawValue })")
+        }
 
         // Determine content type priority
         // Check for files first
         if let fileURLs = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
            !fileURLs.isEmpty {
+            print("🗂 Found file URLs: \(fileURLs)")
             
             // Check if it's a single image file
             if fileURLs.count == 1, let imageURL = fileURLs.first, isImageFile(imageURL) {
@@ -165,6 +170,7 @@ class ClipboardMonitor {
 
         // Check for URLs
         if let urlString = pasteboard.string(forType: .URL) {
+            print("🔗 Found URL type: \(urlString)")
             saveClipboardItem(
                 contentType: .url,
                 changeCount: changeCount,
@@ -217,14 +223,21 @@ class ClipboardMonitor {
 
         // Check for plain text
         if let text = pasteboard.string(forType: .string), !text.isEmpty {
+            print("📝 Found text: \(text.prefix(100))")
+
             // Skip if it looks like a password (optional)
             if excludePasswords && looksLikePassword(text) {
+                print("🔒 Skipped - looks like password")
                 return
             }
-            
+
             // Check if the text is a valid URL
             let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if isValidURL(trimmedText) {
+            let isURL = isValidURL(trimmedText)
+            print("🌐 Is valid URL? \(isURL)")
+
+            if isURL {
+                print("✅ Saving as URL: \(trimmedText)")
                 saveClipboardItem(
                     contentType: .url,
                     changeCount: changeCount,
@@ -235,6 +248,7 @@ class ClipboardMonitor {
                 return
             }
 
+            print("💬 Saving as plain text")
             saveClipboardItem(
                 contentType: .text,
                 changeCount: changeCount,
