@@ -184,7 +184,6 @@ struct ClipboardItemCard: View {
         default:
             return nil
         }
-        return nil
     }
     
     private var metadataText: String? {
@@ -233,12 +232,13 @@ struct ClipboardItemCard: View {
             switch item.contentType {
             case .text, .rtf, .html:
                 // Code/Rich Text Preview
-                // If we have RTF, we assume it might be code with syntax highlighting
-                if item.rtfData != nil {
+                // If we have RTF or HTML, we assume it might be code with syntax highlighting
+                if item.rtfData != nil || item.htmlContent != nil {
                     RichTextPreview(
                         rtfData: item.rtfData,
                         htmlContent: item.htmlContent,
-                        textContent: item.textContent
+                        textContent: item.textContent,
+                        isCode: isCodeSource
                     )
                     // Removed padding to fill the card
                 } else if let text = item.textContent {
@@ -330,7 +330,6 @@ struct ClipboardItemCard: View {
     
     // Helper to get file size
     private func getFileSize(for path: String) -> String? {
-        let url = URL(fileURLWithPath: path)
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
               let fileSize = attributes[.size] as? Int64 else {
             return nil
@@ -344,6 +343,15 @@ struct ClipboardItemCard: View {
         // Calculate luminance
         let luminance = 0.299 * rgb.redComponent + 0.587 * rgb.greenComponent + 0.114 * rgb.blueComponent
         return luminance > 0.5
+    }
+
+    private var isCodeSource: Bool {
+        guard let bundleID = item.sourceAppBundleID?.lowercased() else { return false }
+        return bundleID.contains("jetbrains") || 
+               bundleID.contains("code") || 
+               bundleID.contains("xcode") || 
+               bundleID.contains("terminal") ||
+               bundleID.contains("iterm")
     }
 }
 

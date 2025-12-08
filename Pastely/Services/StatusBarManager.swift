@@ -30,8 +30,8 @@ class StatusBarManager {
             // Right click - show menu
             showMenu()
         } else {
-            // Left click - show history window
-            ClipboardHistoryWindowManager.shared.showWindow()
+            // Left click - toggle history window
+            ClipboardHistoryWindowManager.shared.toggleWindow()
         }
     }
 

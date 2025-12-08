@@ -152,7 +152,7 @@ struct ClipboardHistoryView: View {
                 }
             }
         }
-        .glassEffect(in: .rect(cornerRadius: 24.0))
+        .compatibilityGlassEffect(cornerRadius: 24)
         .clipShape(RoundedRectangle(cornerRadius: 24))
         .ignoresSafeArea()
         .background(
@@ -466,6 +466,20 @@ class KeyboardHandlingView: NSView {
         // Become first responder when added to window
         DispatchQueue.main.async {
             self.window?.makeFirstResponder(self)
+        }
+    }
+}
+
+// MARK: - Backward Compatibility Extension
+extension View {
+    @ViewBuilder
+    func compatibilityGlassEffect(cornerRadius: CGFloat) -> some View {
+        if #available(macOS 26.0, *) {
+            self.glassEffect(in: .rect(cornerRadius: cornerRadius))
+        } else {
+            self.background(
+                VisualEffectView(material: .hudWindow, blendingMode: .behindWindow)
+            )
         }
     }
 }

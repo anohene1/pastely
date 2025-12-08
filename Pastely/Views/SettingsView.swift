@@ -58,6 +58,9 @@ struct SettingsView: View {
                     .onChange(of: launchAtLogin) { oldValue, newValue in
                         setLaunchAtLogin(enabled: newValue)
                     }
+                    .onAppear {
+                        checkLaunchAtLoginStatus()
+                    }
             }
 
             Section("Storage") {
@@ -142,17 +145,43 @@ struct SettingsView: View {
             try? modelContext.save()
         }
     }
+    
+    // Check actual system status to keep UI in sync
+    private func checkLaunchAtLoginStatus() {
+        if #available(macOS 13.0, *) {
+            let status = SMAppService.mainApp.status
+            if status == .enabled {
+                launchAtLogin = true
+            } else {
+                launchAtLogin = false
+            }
+        }
+    }
 
     private func setLaunchAtLogin(enabled: Bool) {
         if #available(macOS 13.0, *) {
             do {
                 if enabled {
+                    if SMAppService.mainApp.status == .enabled {
+                        print("DEBUG: App is already registered for login")
+                        return
+                    }
                     try SMAppService.mainApp.register()
+                    print("DEBUG: Successfully registered for launch at login")
                 } else {
+                    if SMAppService.mainApp.status == .notRegistered {
+                         print("DEBUG: App is already unregistered")
+                         return
+                    }
                     try SMAppService.mainApp.unregister()
+                    print("DEBUG: Successfully unregistered from launch at login")
                 }
             } catch {
-                // Failed to update launch at login setting
+                print("DEBUG: Failed to update launch at login setting: \(error)")
+                // Revert toggle if failed
+                DispatchQueue.main.async {
+                    self.launchAtLogin = !enabled
+                }
             }
         }
     }

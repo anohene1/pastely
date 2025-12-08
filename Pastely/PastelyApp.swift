@@ -41,6 +41,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var cleanupService: ClipboardCleanupService?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Hide from dock
+        NSApp.setActivationPolicy(.accessory)
+        
         // Setup status bar
         StatusBarManager.shared.setupStatusBar()
 
