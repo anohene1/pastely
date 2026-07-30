@@ -16,6 +16,8 @@ struct SettingsView: View {
     @AppStorage("maxHistoryItems") private var maxHistoryItems: Int = 500
     @AppStorage("autoDeleteDays") private var autoDeleteDays: Int = 0
     @AppStorage("launchAtLogin") private var launchAtLogin: Bool = false
+    @AppStorage("rememberHistorySearch") private var rememberHistorySearch = false
+    @AppStorage("rememberHistoryScrollPosition") private var rememberHistoryScrollPosition = false
 
     var body: some View {
         Form {
@@ -51,6 +53,15 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+            }
+
+            Section("History Window") {
+                Toggle("Remember search query", isOn: $rememberHistorySearch)
+                Toggle("Remember scroll position", isOn: $rememberHistoryScrollPosition)
+
+                Text("Choose which parts of the history window are restored when it reopens.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Section("Startup") {

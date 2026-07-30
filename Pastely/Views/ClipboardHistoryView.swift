@@ -12,8 +12,11 @@ struct ClipboardHistoryView: View {
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \ClipboardItem.timestamp, order: .reverse) private var allItems: [ClipboardItem]
 
+    @AppStorage("rememberHistorySearch") private var rememberHistorySearch = false
+    @AppStorage("rememberHistoryScrollPosition") private var rememberHistoryScrollPosition = false
     @State private var searchText = ""
     @State private var selectedIndex: Int = 0
+    @State private var historySessionID = UUID()
 
     let onDismiss: () -> Void
 
@@ -149,6 +152,7 @@ struct ClipboardHistoryView: View {
                             }
                         }
                     }
+                    .id(historySessionID)
                 }
             }
         }
@@ -165,8 +169,14 @@ struct ClipboardHistoryView: View {
             )
         )
         .onReceive(NotificationCenter.default.publisher(for: .clipboardHistoryWindowDidShow)) { _ in
-            // Reset selection to first item when window is shown
-            selectedIndex = 0
+            if !rememberHistorySearch {
+                searchText = ""
+            }
+
+            if !rememberHistoryScrollPosition {
+                selectedIndex = 0
+                historySessionID = UUID()
+            }
         }
     }
     

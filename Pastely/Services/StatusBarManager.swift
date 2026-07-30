@@ -16,7 +16,12 @@ class StatusBarManager {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
 
         if let button = statusItem?.button {
-            button.image = NSImage(systemSymbolName: "list.clipboard.fill", accessibilityDescription: "Pastely")
+            let menuBarIcon = NSImage(named: "MenuBarIcon")
+            menuBarIcon?.isTemplate = false
+            button.image = menuBarIcon
+            button.imageScaling = .scaleProportionallyDown
+            button.imagePosition = .imageOnly
+            button.toolTip = "Pastely"
             button.action = #selector(statusBarButtonClicked(_:))
             button.target = self
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
