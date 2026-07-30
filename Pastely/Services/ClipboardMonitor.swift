@@ -7,6 +7,7 @@
 
 import Foundation
 import AppKit
+import OSLog
 import SwiftData
 
 @Observable
@@ -20,19 +21,14 @@ class ClipboardMonitor {
     private let pollingInterval: TimeInterval = 0.5
 
     // Settings
-    private var maxItems: Int
-    private var excludePasswords: Bool = true
-
-    // Diagnostics
-    private var checkCount: Int = 0
+    private let excludePasswords = true
     
     // Pause flag to prevent capturing our own paste operations
     private var isPaused: Bool = false
 
-    init(modelContext: ModelContext, maxItems: Int = 500) {
+    init(modelContext: ModelContext) {
         self.modelContext = modelContext
         self.lastChangeCount = pasteboard.changeCount
-        self.maxItems = maxItems
         ClipboardMonitor.shared = self
     }
     
@@ -85,8 +81,6 @@ class ClipboardMonitor {
         
         let currentChangeCount = pasteboard.changeCount
 
-        // Heartbeat every 10 checks (about 5 seconds) to show timer is working
-        checkCount += 1
         // Check if clipboard has changed
         guard currentChangeCount != lastChangeCount else {
             return
@@ -111,17 +105,10 @@ class ClipboardMonitor {
     }
 
     private func extractClipboardContent(changeCount: Int, sourceApp: (name: String, bundleID: String?)) {
-        // Debug: Check what types are available
-        if let types = pasteboard.types {
-            print("📋 Available types: \(types.map { $0.rawValue })")
-        }
-
         // Determine content type priority
         // Check for files first
         if let fileURLs = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
            !fileURLs.isEmpty {
-            print("🗂 Found file URLs: \(fileURLs)")
-            
             // Check if it's a single image file
             if fileURLs.count == 1, let imageURL = fileURLs.first, isImageFile(imageURL) {
                 // Load image file as image data
@@ -170,7 +157,6 @@ class ClipboardMonitor {
 
         // Check for URLs
         if let urlString = pasteboard.string(forType: .URL) {
-            print("🔗 Found URL type: \(urlString)")
             saveClipboardItem(
                 contentType: .url,
                 changeCount: changeCount,
@@ -223,21 +209,16 @@ class ClipboardMonitor {
 
         // Check for plain text
         if let text = pasteboard.string(forType: .string), !text.isEmpty {
-            print("📝 Found text: \(text.prefix(100))")
-
             // Skip if it looks like a password (optional)
             if excludePasswords && looksLikePassword(text) {
-                print("🔒 Skipped - looks like password")
                 return
             }
 
             // Check if the text is a valid URL
             let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
             let isURL = isValidURL(trimmedText)
-            print("🌐 Is valid URL? \(isURL)")
 
             if isURL {
-                print("✅ Saving as URL: \(trimmedText)")
                 saveClipboardItem(
                     contentType: .url,
                     changeCount: changeCount,
@@ -248,7 +229,6 @@ class ClipboardMonitor {
                 return
             }
 
-            print("💬 Saving as plain text")
             saveClipboardItem(
                 contentType: .text,
                 changeCount: changeCount,
@@ -258,12 +238,8 @@ class ClipboardMonitor {
             return
         }
 
-        // Unknown type
-        saveClipboardItem(
-            contentType: .unknown,
-            changeCount: changeCount,
-            sourceApp: sourceApp
-        )
+        // Ignore unsupported clipboard representations instead of filling the
+        // history with entries that cannot be restored.
     }
 
     private func getImageData() -> Data? {
@@ -319,7 +295,10 @@ class ClipboardMonitor {
         do {
             try modelContext.save()
         } catch {
-            // Failed to save clipboard item
+            modelContext.delete(item)
+            AppLogger.persistence.error(
+                "Failed to save clipboard item: \(error)"
+            )
         }
     }
 

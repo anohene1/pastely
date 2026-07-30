@@ -41,6 +41,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var cleanupService: ClipboardCleanupService?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        AppPreferences.registerDefaults()
+
         // Hide from dock
         NSApp.setActivationPolicy(.accessory)
         
@@ -55,19 +57,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let modelContainer = PastelyApp.sharedModelContainer
         let context = modelContainer.mainContext
 
-        // Setup clipboard monitor - IMPORTANT: Assign before starting!
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
-            let monitor = ClipboardMonitor(modelContext: context)
-            self.clipboardMonitor = monitor  // Assign first to retain
-            monitor.startMonitoring()
-        }
+        let monitor = ClipboardMonitor(modelContext: context)
+        clipboardMonitor = monitor
+        monitor.startMonitoring()
 
-        // Setup cleanup service
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [self] in
-            let cleanup = ClipboardCleanupService(modelContext: context)
-            self.cleanupService = cleanup
-            cleanup.startPeriodicCleanup()
-        }
+        let cleanup = ClipboardCleanupService(modelContext: context)
+        cleanupService = cleanup
+        cleanup.startPeriodicCleanup()
 
         // Setup window manager
         ClipboardHistoryWindowManager.shared.setup(with: modelContainer)

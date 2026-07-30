@@ -8,12 +8,15 @@
 import Foundation
 import Carbon
 import AppKit
+import OSLog
 
 class KeyboardShortcutManager {
     static let shared = KeyboardShortcutManager()
 
     private var eventHotKey: EventHotKeyRef?
     private var eventHandler: EventHandlerRef?
+    private var lifecycleObservers: [NSObjectProtocol] = []
+    private var hasRequestedAccessibilityPermission = false
     private let hotKeyID = EventHotKeyID(signature: OSType(0x50415354), id: 1) // 'PAST' in hex
 
     // Default: Cmd+Shift+V
@@ -22,13 +25,16 @@ class KeyboardShortcutManager {
 
     var onHotKeyPressed: (() -> Void)?
 
-    private init() {}
+    private init() {
+        observeSystemLifecycle()
+    }
 
     func registerHotKey() {
-        // Check for accessibility permissions
-        if !AXIsProcessTrusted() {
+        // Carbon hot keys do not require Accessibility permission. Paste
+        // simulation does, so request it without blocking shortcut setup.
+        if !AXIsProcessTrusted(), !hasRequestedAccessibilityPermission {
+            hasRequestedAccessibilityPermission = true
             requestAccessibilityPermissions()
-            return
         }
 
         unregisterHotKey()
@@ -45,7 +51,7 @@ class KeyboardShortcutManager {
             return noErr
         }
 
-        InstallEventHandler(
+        let handlerStatus = InstallEventHandler(
             GetApplicationEventTarget(),
             eventHandlerCallback,
             1,
@@ -54,7 +60,7 @@ class KeyboardShortcutManager {
             &eventHandler
         )
 
-        RegisterEventHotKey(
+        let hotKeyStatus = RegisterEventHotKey(
             defaultKeyCode,
             defaultModifiers,
             hotKeyID,
@@ -62,6 +68,12 @@ class KeyboardShortcutManager {
             0,
             &eventHotKey
         )
+
+        if handlerStatus != noErr || hotKeyStatus != noErr {
+            AppLogger.lifecycle.error(
+                "Failed to register global shortcut. Handler status: \(handlerStatus), hot key status: \(hotKeyStatus)"
+            )
+        }
     }
 
     func unregisterHotKey() {
@@ -90,7 +102,7 @@ class KeyboardShortcutManager {
         DispatchQueue.main.async {
             let alert = NSAlert()
             alert.messageText = "Accessibility Permission Required"
-            alert.informativeText = "Pastely needs accessibility permissions to register global keyboard shortcuts. Please grant permission in System Settings > Privacy & Security > Accessibility."
+            alert.informativeText = "Pastely needs Accessibility permission to paste selected clipboard items into other apps. Please grant permission in System Settings > Privacy & Security > Accessibility."
             alert.alertStyle = .informational
             alert.addButton(withTitle: "Open System Settings")
             alert.addButton(withTitle: "Cancel")
@@ -104,7 +116,29 @@ class KeyboardShortcutManager {
         }
     }
 
+    private func observeSystemLifecycle() {
+        let center = NSWorkspace.shared.notificationCenter
+        let notifications: [Notification.Name] = [
+            NSWorkspace.didWakeNotification,
+            NSWorkspace.sessionDidBecomeActiveNotification
+        ]
+
+        lifecycleObservers = notifications.map { name in
+            center.addObserver(
+                forName: name,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.registerHotKey()
+                ClipboardHistoryWindowManager.shared
+                    .recoverAfterSystemEvent()
+            }
+        }
+    }
+
     deinit {
+        let center = NSWorkspace.shared.notificationCenter
+        lifecycleObservers.forEach(center.removeObserver)
         unregisterHotKey()
     }
 }

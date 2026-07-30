@@ -13,6 +13,13 @@ extension Notification.Name {
     static let clipboardHistoryWindowDidShow = Notification.Name("clipboardHistoryWindowDidShow")
 }
 
+enum HistoryWindowPresentationState {
+    case hidden
+    case showing
+    case visible
+    case hiding
+}
+
 class ClipboardHistoryWindow: NSPanel {
     private var clickOutsideMonitor: Any?
     private var escapeMonitor: Any?
@@ -22,7 +29,12 @@ class ClipboardHistoryWindow: NSPanel {
     private var activeAnimation = HistoryWindowAnimation.scale
     private var activeStyle = HistoryWindowStyle.floating
     private var restoresPreviousAppAfterHiding = true
-    var onWindowClosed: (() -> Void)?
+    private var transitionGeneration = 0
+    private(set) var presentationState = HistoryWindowPresentationState.hidden
+
+    var shouldHideOnToggle: Bool {
+        presentationState == .showing || presentationState == .visible
+    }
 
     init() {
         // Initialize off-screen - we'll position it in show()
@@ -75,6 +87,11 @@ class ClipboardHistoryWindow: NSPanel {
     }
 
     func show() {
+        transitionGeneration += 1
+        let generation = transitionGeneration
+        resetVisualTransition()
+        presentationState = .showing
+
         // Save the currently active application before we show our window
         previousApp = NSWorkspace.shared.frontmostApplication
 
@@ -84,18 +101,16 @@ class ClipboardHistoryWindow: NSPanel {
             screen.frame.contains(mouseLocation)
         } ?? NSScreen.main
 
-        guard let currentScreen else { return }
+        guard let currentScreen else {
+            presentationState = .hidden
+            return
+        }
         let screenFrame = currentScreen.visibleFrame
 
-        activePosition = HistoryWindowPosition(
-            rawValue: UserDefaults.standard.string(forKey: "historyWindowPosition") ?? ""
-        ) ?? .bottom
-        activeAnimation = HistoryWindowAnimation(
-            rawValue: UserDefaults.standard.string(forKey: "historyWindowAnimation") ?? ""
-        ) ?? .scale
-        activeStyle = HistoryWindowStyle(
-            rawValue: UserDefaults.standard.string(forKey: "historyWindowStyle") ?? ""
-        ) ?? .floating
+        let configuration = AppPreferences.historyWindowConfiguration()
+        activePosition = configuration.position
+        activeAnimation = configuration.animation
+        activeStyle = configuration.style
         self.hasShadow = activeStyle == .floating
 
         let finalFrame = windowFrame(
@@ -108,9 +123,13 @@ class ClipboardHistoryWindow: NSPanel {
 
         switch activeAnimation {
         case .scale:
-            showWithScaleAnimation(at: finalFrame)
+            showWithScaleAnimation(at: finalFrame, generation: generation)
         case .slide:
-            showWithSlideAnimation(at: finalFrame, in: screenFrame)
+            showWithSlideAnimation(
+                at: finalFrame,
+                in: screenFrame,
+                generation: generation
+            )
         }
 
         // Start monitoring for events
@@ -120,12 +139,16 @@ class ClipboardHistoryWindow: NSPanel {
         NotificationCenter.default.post(name: .clipboardHistoryWindowDidShow, object: nil)
     }
 
-    private func showWithScaleAnimation(at finalFrame: NSRect) {
+    private func showWithScaleAnimation(
+        at finalFrame: NSRect,
+        generation: Int
+    ) {
         self.setFrame(finalFrame, display: false, animate: false)
 
         guard let contentView = self.contentView, let layer = contentView.layer else {
             self.alphaValue = 1.0
-            self.makeKeyAndOrderFront(nil)
+            orderPanelFront()
+            completeShowing(generation: generation)
             return
         }
 
@@ -134,7 +157,7 @@ class ClipboardHistoryWindow: NSPanel {
 
         let startScale = CATransform3DMakeScale(1.15, 1.15, 1.0)
         layer.transform = startScale
-        self.makeKeyAndOrderFront(nil)
+        orderPanelFront()
 
         let springAnimation = CASpringAnimation(keyPath: "transform")
         springAnimation.fromValue = NSValue(caTransform3D: startScale)
@@ -148,11 +171,21 @@ class ClipboardHistoryWindow: NSPanel {
         springAnimation.isRemovedOnCompletion = false
 
         layer.add(springAnimation, forKey: "springScale")
-        self.animator().alphaValue = 1.0
         layer.transform = CATransform3DIdentity
+
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = min(springAnimation.settlingDuration, 0.3)
+            self.animator().alphaValue = 1.0
+        }, completionHandler: { [weak self] in
+            self?.completeShowing(generation: generation)
+        })
     }
 
-    private func showWithSlideAnimation(at finalFrame: NSRect, in screenFrame: NSRect) {
+    private func showWithSlideAnimation(
+        at finalFrame: NSRect,
+        in screenFrame: NSRect,
+        generation: Int
+    ) {
         let startFrame = offscreenFrame(
             from: finalFrame,
             toward: activePosition,
@@ -160,14 +193,16 @@ class ClipboardHistoryWindow: NSPanel {
         )
 
         self.setFrame(startFrame, display: false, animate: false)
-        self.makeKeyAndOrderFront(nil)
+        orderPanelFront()
 
-        NSAnimationContext.runAnimationGroup { context in
+        NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.18
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             self.animator().setFrame(finalFrame, display: true)
             self.animator().alphaValue = 1.0
-        }
+        }, completionHandler: { [weak self] in
+            self?.completeShowing(generation: generation)
+        })
     }
 
     func hide(restorePreviousApp: Bool = true) {
@@ -181,23 +216,39 @@ class ClipboardHistoryWindow: NSPanel {
     }
 
     private func hideWithCompletion(completion: (() -> Void)?) {
-        // Notify listener that window is closing
-        onWindowClosed?()
+        guard presentationState != .hidden else {
+            completion?()
+            return
+        }
+        guard presentationState != .hiding else { return }
+
+        transitionGeneration += 1
+        let generation = transitionGeneration
+        presentationState = .hiding
+        resetVisualTransition()
 
         stopEventMonitoring()
 
         switch activeAnimation {
         case .scale:
-            hideWithScaleAnimation(completion: completion)
+            hideWithScaleAnimation(
+                generation: generation,
+                completion: completion
+            )
         case .slide:
-            hideWithSlideAnimation(completion: completion)
+            hideWithSlideAnimation(
+                generation: generation,
+                completion: completion
+            )
         }
     }
 
-    private func hideWithScaleAnimation(completion: (() -> Void)?) {
+    private func hideWithScaleAnimation(
+        generation: Int,
+        completion: (() -> Void)?
+    ) {
         guard let contentView = self.contentView, let layer = contentView.layer else {
-            self.orderOut(nil)
-            finishHiding(completion: completion)
+            finishHiding(generation: generation, completion: completion)
             return
         }
 
@@ -220,13 +271,20 @@ class ClipboardHistoryWindow: NSPanel {
             context.duration = 0.2
             self.animator().alphaValue = 0.0
         }, completionHandler: {
+            guard self.transitionGeneration == generation else { return }
             layer.removeAllAnimations()
             layer.transform = CATransform3DIdentity
-            self.finishHiding(completion: completion)
+            self.finishHiding(
+                generation: generation,
+                completion: completion
+            )
         })
     }
 
-    private func hideWithSlideAnimation(completion: (() -> Void)?) {
+    private func hideWithSlideAnimation(
+        generation: Int,
+        completion: (() -> Void)?
+    ) {
         let screenFrame = self.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? self.frame
         let targetFrame = offscreenFrame(
             from: restingFrame ?? self.frame,
@@ -240,12 +298,21 @@ class ClipboardHistoryWindow: NSPanel {
             self.animator().setFrame(targetFrame, display: true)
             self.animator().alphaValue = 0.0
         }, completionHandler: {
-            self.finishHiding(completion: completion)
+            self.finishHiding(
+                generation: generation,
+                completion: completion
+            )
         })
     }
 
-    private func finishHiding(completion: (() -> Void)?) {
+    private func finishHiding(
+        generation: Int,
+        completion: (() -> Void)?
+    ) {
+        guard transitionGeneration == generation else { return }
+
         self.orderOut(nil)
+        presentationState = .hidden
 
         if let restingFrame {
             self.setFrame(restingFrame, display: false, animate: false)
@@ -260,6 +327,36 @@ class ClipboardHistoryWindow: NSPanel {
                 completion()
             }
         }
+    }
+
+    func reconcilePresentationState() {
+        if presentationState == .visible && !isVisible {
+            resetAfterSystemEvent()
+        }
+    }
+
+    func resetAfterSystemEvent() {
+        transitionGeneration += 1
+        stopEventMonitoring()
+        resetVisualTransition()
+        orderOut(nil)
+        presentationState = .hidden
+    }
+
+    private func completeShowing(generation: Int) {
+        guard transitionGeneration == generation else { return }
+        presentationState = .visible
+        alphaValue = 1
+    }
+
+    private func resetVisualTransition() {
+        contentView?.layer?.removeAllAnimations()
+        contentView?.layer?.transform = CATransform3DIdentity
+    }
+
+    private func orderPanelFront() {
+        orderFrontRegardless()
+        makeKeyAndOrderFront(nil)
     }
 
     private func windowFrame(

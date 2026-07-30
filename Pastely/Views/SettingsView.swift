@@ -9,6 +9,7 @@ import SwiftUI
 import SwiftData
 import ServiceManagement
 import AppKit
+import OSLog
 
 struct SettingsView: View {
     private enum SettingsDestination: String, CaseIterable, Identifiable {
@@ -52,14 +53,22 @@ struct SettingsView: View {
     @Query private var allItems: [ClipboardItem]
     @State private var selectedDestination: SettingsDestination = .appearance
 
-    @AppStorage("maxHistoryItems") private var maxHistoryItems: Int = 500
-    @AppStorage("autoDeleteDays") private var autoDeleteDays: Int = 0
-    @AppStorage("launchAtLogin") private var launchAtLogin: Bool = false
-    @AppStorage("rememberHistorySearch") private var rememberHistorySearch = false
-    @AppStorage("rememberHistoryScrollPosition") private var rememberHistoryScrollPosition = false
-    @AppStorage("historyWindowPosition") private var historyWindowPosition = HistoryWindowPosition.bottom.rawValue
-    @AppStorage("historyWindowAnimation") private var historyWindowAnimation = HistoryWindowAnimation.scale.rawValue
-    @AppStorage("historyWindowStyle") private var historyWindowStyle = HistoryWindowStyle.floating.rawValue
+    @AppStorage(AppPreferenceKey.maxHistoryItems)
+    private var maxHistoryItems: Int = 500
+    @AppStorage(AppPreferenceKey.autoDeleteDays)
+    private var autoDeleteDays: Int = 0
+    @AppStorage(AppPreferenceKey.launchAtLogin)
+    private var launchAtLogin = false
+    @AppStorage(AppPreferenceKey.rememberHistorySearch)
+    private var rememberHistorySearch = false
+    @AppStorage(AppPreferenceKey.rememberHistoryScrollPosition)
+    private var rememberHistoryScrollPosition = false
+    @AppStorage(AppPreferenceKey.historyWindowPosition)
+    private var historyWindowPosition = HistoryWindowPosition.bottom.rawValue
+    @AppStorage(AppPreferenceKey.historyWindowAnimation)
+    private var historyWindowAnimation = HistoryWindowAnimation.scale.rawValue
+    @AppStorage(AppPreferenceKey.historyWindowStyle)
+    private var historyWindowStyle = HistoryWindowStyle.floating.rawValue
 
     var body: some View {
         NavigationSplitView {
@@ -252,7 +261,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Pastely")
                             .font(.title3.bold())
-                        Text("Version 1.0.0")
+                        Text("Version \(appVersion)")
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -274,6 +283,12 @@ struct SettingsView: View {
 
     private var selectedWindowStyle: HistoryWindowStyle {
         HistoryWindowStyle(rawValue: historyWindowStyle) ?? .floating
+    }
+
+    private var appVersion: String {
+        Bundle.main.object(
+            forInfoDictionaryKey: "CFBundleShortVersionString"
+        ) as? String ?? "—"
     }
 
     private var selectedWindowPosition: HistoryWindowPosition {
@@ -337,21 +352,19 @@ struct SettingsView: View {
             do {
                 if enabled {
                     if SMAppService.mainApp.status == .enabled {
-                        print("DEBUG: App is already registered for login")
                         return
                     }
                     try SMAppService.mainApp.register()
-                    print("DEBUG: Successfully registered for launch at login")
                 } else {
                     if SMAppService.mainApp.status == .notRegistered {
-                         print("DEBUG: App is already unregistered")
-                         return
+                        return
                     }
                     try SMAppService.mainApp.unregister()
-                    print("DEBUG: Successfully unregistered from launch at login")
                 }
             } catch {
-                print("DEBUG: Failed to update launch at login setting: \(error)")
+                AppLogger.lifecycle.error(
+                    "Failed to update launch at login: \(error)"
+                )
                 // Revert toggle if failed
                 DispatchQueue.main.async {
                     self.launchAtLogin = !enabled

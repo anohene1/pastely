@@ -1,22 +1,32 @@
 #!/bin/bash
 
+set -euo pipefail
+
 # Configuration
 APP_NAME="Pastely"
 SCHEME="Pastely"
 BUILD_DIR="./build"
-RELEASE_DIR="$BUILD_DIR/Release"
+RELEASE_DIR="$BUILD_DIR/Build/Products/Release"
 APP_PATH="$RELEASE_DIR/$APP_NAME.app"
 OUTPUT_DIR="./installers"
 
 # 1. Clean and Build
 echo "Building $APP_NAME..."
-xcodebuild -project "$APP_NAME.xcodeproj" \
-           -scheme "$SCHEME" \
-           -configuration Release \
-           -destination 'generic/platform=macOS' \
-           -derivedDataPath "$BUILD_DIR" \
-           clean build \
-           | xcbeautify 2>/dev/null || cat
+BUILD_COMMAND=(
+    xcodebuild
+    -project "$APP_NAME.xcodeproj"
+    -scheme "$SCHEME"
+    -configuration Release
+    -destination "generic/platform=macOS"
+    -derivedDataPath "$BUILD_DIR"
+    clean build
+)
+
+if command -v xcbeautify >/dev/null 2>&1; then
+    "${BUILD_COMMAND[@]}" | xcbeautify
+else
+    "${BUILD_COMMAND[@]}"
+fi
 
 if [ ! -d "$APP_PATH" ]; then
     echo "Error: App build failed. $APP_PATH not found."
@@ -33,6 +43,11 @@ VOL_NAME="$APP_NAME"
 
 # Create a temporary folder for the DMG content
 TMP_DMG_DIR=$(mktemp -d)
+cleanup() {
+    rm -rf "$TMP_DMG_DIR"
+}
+trap cleanup EXIT
+
 cp -r "$APP_PATH" "$TMP_DMG_DIR/"
 ln -s /Applications "$TMP_DMG_DIR/Applications"
 
@@ -45,7 +60,6 @@ hdiutil create \
     "$DMG_PATH"
 
 echo "✅ DMG created at: $DMG_PATH"
-rm -rf "$TMP_DMG_DIR"
 
 # 3. Create PKG (Optional)
 echo "Creating PKG..."

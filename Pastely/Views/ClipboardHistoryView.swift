@@ -12,15 +12,37 @@ struct ClipboardHistoryView: View {
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \ClipboardItem.timestamp, order: .reverse) private var allItems: [ClipboardItem]
 
-    @AppStorage("rememberHistorySearch") private var rememberHistorySearch = false
-    @AppStorage("rememberHistoryScrollPosition") private var rememberHistoryScrollPosition = false
-    @AppStorage("historyWindowPosition") private var historyWindowPosition = HistoryWindowPosition.bottom.rawValue
-    @AppStorage("historyWindowStyle") private var historyWindowStyle = HistoryWindowStyle.floating.rawValue
+    @AppStorage(AppPreferenceKey.rememberHistorySearch)
+    private var rememberHistorySearch = false
+    @AppStorage(AppPreferenceKey.rememberHistoryScrollPosition)
+    private var rememberHistoryScrollPosition = false
+    @AppStorage(AppPreferenceKey.historyWindowPosition)
+    private var historyWindowPosition = HistoryWindowPosition.bottom.rawValue
+    @AppStorage(AppPreferenceKey.historyWindowStyle)
+    private var historyWindowStyle = HistoryWindowStyle.floating.rawValue
     @State private var searchText = ""
     @State private var selectedIndex: Int = 0
     @State private var historySessionID = UUID()
 
     let onDismiss: () -> Void
+    private let pasteService: ClipboardPasteService
+
+    @MainActor
+    init(onDismiss: @escaping () -> Void) {
+        self.init(
+            onDismiss: onDismiss,
+            pasteService: ClipboardPasteService()
+        )
+    }
+
+    @MainActor
+    init(
+        onDismiss: @escaping () -> Void,
+        pasteService: ClipboardPasteService
+    ) {
+        self.onDismiss = onDismiss
+        self.pasteService = pasteService
+    }
 
     private var usesVerticalLayout: Bool {
         HistoryWindowPosition(rawValue: historyWindowPosition)?.isVertical ?? false
@@ -301,109 +323,11 @@ struct ClipboardHistoryView: View {
     }
 
     private func pasteFromClipboard(_ item: ClipboardItem) {
-        // Pause clipboard monitoring to prevent capturing this internal copy
-        ClipboardMonitor.shared?.pauseMonitoring()
-        
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-
-        var success = false
-
-        // Copy based on content type
-        switch item.contentType {
-        case .text, .rtf, .html:
-            if let text = item.textContent {
-                pasteboard.setString(text, forType: .string)
-                success = true
-            }
-            if let rtfData = item.rtfData {
-                pasteboard.setData(rtfData, forType: .rtf)
-            }
-            if let htmlContent = item.htmlContent {
-                pasteboard.setString(htmlContent, forType: .html)
-            }
-
-        case .image:
-            if let imageData = item.imageData, let image = NSImage(data: imageData) {
-                pasteboard.writeObjects([image])
-                success = true
-            }
-
-        case .fileURL:
-            if let fileURLs = item.fileURLs {
-                let urls = fileURLs.compactMap { URL(fileURLWithPath: $0) }
-                pasteboard.writeObjects(urls as [NSPasteboardWriting])
-                success = true
-            }
-
-        case .url:
-            if let urlString = item.urlString {
-                pasteboard.setString(urlString, forType: .URL)
-                pasteboard.setString(urlString, forType: .string)
-                success = true
-            }
-
-        case .color:
-            if let colorData = item.colorData {
-                pasteboard.setData(colorData, forType: .color)
-                success = true
-            }
-
-        case .pdf:
-            if let pdfData = item.pdfData {
-                pasteboard.setData(pdfData, forType: .pdf)
-                success = true
-            }
-
-        default:
-            break
-        }
-
-        if success {
-            // Small delay to ensure animation can run smoothly
-            DispatchQueue.main.async {
-                // Hide the window and paste after focus is restored
-                ClipboardHistoryWindowManager.shared.hideWindowAndPaste {
-                    // Update timestamp now that window is hidden
-                    self.moveItemToFront(item)
-                    self.simulatePaste()
-                }
-            }
-        } else {
-            // Resume monitoring if paste failed
-            ClipboardMonitor.shared?.resumeMonitoring()
-        }
-    }
-    
-    private func moveItemToFront(_ item: ClipboardItem) {
-        item.timestamp = Date()
-        do {
-            try modelContext.save()
-        } catch {
-            // Failed to save timestamp update
-        }
-    }
-    
-    /// Simulates a Cmd+V keystroke to paste clipboard content
-    private func simulatePaste() {
-        // Create key down event for 'V' with Command modifier
-        let source = CGEventSource(stateID: .hidSystemState)
-        
-        // 'V' key has keycode 9
-        let keyDown = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true)
-        keyDown?.flags = .maskCommand
-        
-        let keyUp = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: false)
-        keyUp?.flags = .maskCommand
-        
-        // Post the events to paste
-        keyDown?.post(tap: .cghidEventTap)
-        keyUp?.post(tap: .cghidEventTap)
-        
-        // Resume monitoring after paste is complete
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-            ClipboardMonitor.shared?.resumeMonitoring()
-        }
+        pasteService.paste(
+            item: item,
+            modelContext: modelContext,
+            using: .shared
+        )
     }
 
     private func deleteItem(_ item: ClipboardItem) {
@@ -752,12 +676,13 @@ struct KeyboardNavigationView: NSViewRepresentable {
         view.coordinator = context.coordinator
         
         // Listen for window show notification to regain first responder
-        NotificationCenter.default.addObserver(
+        context.coordinator.windowShowObserver = NotificationCenter.default.addObserver(
             forName: .clipboardHistoryWindowDidShow,
             object: nil,
             queue: .main
-        ) { _ in
+        ) { [weak view] _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                guard let view else { return }
                 view.window?.makeFirstResponder(view)
             }
         }
@@ -770,9 +695,21 @@ struct KeyboardNavigationView: NSViewRepresentable {
         // Don't force first responder on every update - this steals focus from the search field
         // The view will become first responder automatically when needed via viewDidMoveToWindow
     }
+
+    static func dismantleNSView(
+        _ nsView: KeyboardHandlingView,
+        coordinator: Coordinator
+    ) {
+        if let observer = coordinator.windowShowObserver {
+            NotificationCenter.default.removeObserver(observer)
+            coordinator.windowShowObserver = nil
+        }
+        nsView.coordinator = nil
+    }
     
     class Coordinator {
         var parent: KeyboardNavigationView
+        var windowShowObserver: NSObjectProtocol?
 
         init(_ parent: KeyboardNavigationView) {
             self.parent = parent

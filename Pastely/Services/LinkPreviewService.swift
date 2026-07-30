@@ -7,49 +7,51 @@
 
 import Foundation
 import LinkPresentation
-import AppKit
+import OSLog
 
-class LinkPreviewService {
+@MainActor
+final class LinkPreviewService {
     static let shared = LinkPreviewService()
-    
-    private var cache: [URL: LPLinkMetadata] = [:]
-    
+
+    private let cache = NSCache<NSURL, LPLinkMetadata>()
+    private var inFlightRequests: [URL: Task<LPLinkMetadata?, Never>] = [:]
+
+    private init() {
+        cache.countLimit = 100
+    }
+
     func fetchMetadata(for url: URL) async -> LPLinkMetadata? {
-        if let cached = cache[url] {
+        if let cached = cache.object(forKey: url as NSURL) {
             return cached
         }
-        
-        // Create a new provider for each fetch (one-shot object)
-        let metadataProvider = LPMetadataProvider()
-        
-        do {
-            let metadata = try await metadataProvider.startFetchingMetadata(for: url)
-            cache[url] = metadata
-            return metadata
-        } catch {
-            return nil
-        }
-    }
-    
-    func fetchImage(for url: URL) async -> NSImage? {
-        guard let metadata = await fetchMetadata(for: url) else { return nil }
-        
-        do {
-            if let imageProvider = metadata.imageProvider {
-                let data = try await imageProvider.loadItem(forTypeIdentifier: "public.image", options: nil)
-                
-                if let image = data as? NSImage {
-                    return image
-                } else if let data = data as? Data, let image = NSImage(data: data) {
-                    return image
-                } else if let url = data as? URL, let image = NSImage(contentsOf: url) {
-                    return image
-                }
-            }
-        } catch {
-            // Failed to load image
+
+        if let request = inFlightRequests[url] {
+            return await request.value
         }
 
-        return nil
+        let request = Task<LPLinkMetadata?, Never> {
+            let provider = LPMetadataProvider()
+
+            do {
+                return try await provider.startFetchingMetadata(for: url)
+            } catch {
+                if !Task.isCancelled {
+                    AppLogger.clipboard.debug(
+                        "Link metadata request failed for \(url.host ?? "unknown host")"
+                    )
+                }
+                return nil
+            }
+        }
+        inFlightRequests[url] = request
+
+        let metadata = await request.value
+        inFlightRequests[url] = nil
+
+        if let metadata {
+            cache.setObject(metadata, forKey: url as NSURL)
+        }
+
+        return metadata
     }
 }

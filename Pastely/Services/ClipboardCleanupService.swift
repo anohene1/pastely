@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import OSLog
 import SwiftData
 
 class ClipboardCleanupService {
@@ -30,8 +31,12 @@ class ClipboardCleanupService {
     }
 
     func performCleanup() {
-        let maxItems = UserDefaults.standard.integer(forKey: "maxHistoryItems")
-        let autoDeleteDays = UserDefaults.standard.integer(forKey: "autoDeleteDays")
+        let maxItems = UserDefaults.standard.integer(
+            forKey: AppPreferenceKey.maxHistoryItems
+        )
+        let autoDeleteDays = UserDefaults.standard.integer(
+            forKey: AppPreferenceKey.autoDeleteDays
+        )
 
         // Set defaults if not configured
         let effectiveMaxItems = maxItems > 0 ? maxItems : 500
@@ -55,9 +60,11 @@ class ClipboardCleanupService {
             // Delete items older than specified days
             if autoDeleteDays > 0 {
                 let cutoffDate = Calendar.current.date(byAdding: .day, value: -autoDeleteDays, to: Date()) ?? Date()
+                let pendingDeletionIDs = Set(itemsToDelete.map(\.id))
 
                 let oldItems = allItems.filter { item in
-                    item.timestamp < cutoffDate && !itemsToDelete.contains(where: { $0.id == item.id })
+                    item.timestamp < cutoffDate
+                        && !pendingDeletionIDs.contains(item.id)
                 }
 
                 itemsToDelete.append(contentsOf: oldItems)
@@ -73,7 +80,9 @@ class ClipboardCleanupService {
             }
 
         } catch {
-            // Cleanup failed
+            AppLogger.persistence.error(
+                "Clipboard history cleanup failed: \(error)"
+            )
         }
     }
 

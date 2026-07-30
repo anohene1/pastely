@@ -6,51 +6,58 @@
 //
 
 import AppKit
+import OSLog
 import SwiftUI
 import SwiftData
 
 @Observable
-class ClipboardHistoryWindowManager {
+final class ClipboardHistoryWindowManager {
     static let shared = ClipboardHistoryWindowManager()
 
     private var window: ClipboardHistoryWindow?
     private var hostingView: NSHostingView<AnyView>?
-    var isVisible = false
+    private var modelContainer: ModelContainer?
+
+    var isVisible: Bool {
+        window?.shouldHideOnToggle ?? false
+    }
 
     private init() {}
 
     func setup(with modelContainer: ModelContainer) {
-        if window == nil {
-            let window = ClipboardHistoryWindow()
-            self.window = window
+        self.modelContainer = modelContainer
+        createWindowIfNeeded()
+    }
 
-            // Create the SwiftUI view with model container
-            let contentView = ClipboardHistoryView(
-                onDismiss: { [weak self] in
-                    self?.hideWindow()
-                }
-            )
-            .modelContainer(modelContainer)
-            .environment(\.modelContext, modelContainer.mainContext)
+    private func createWindowIfNeeded() {
+        guard window == nil, let modelContainer else { return }
 
-            let hostingView = NSHostingView(rootView: AnyView(contentView))
-            hostingView.frame = window.contentView?.bounds ?? .zero
-            hostingView.autoresizingMask = [.width, .height]
-            hostingView.wantsLayer = true
-            hostingView.layer?.backgroundColor = NSColor.clear.cgColor
+        let window = ClipboardHistoryWindow()
+        self.window = window
 
-            window.contentView?.addSubview(hostingView)
-            self.hostingView = hostingView
-            
-            // Listen for window close events to keep state in sync
-            window.onWindowClosed = { [weak self] in
-                self?.isVisible = false
+        let contentView = ClipboardHistoryView(
+            onDismiss: { [weak self] in
+                self?.hideWindow()
             }
-        }
+        )
+        .modelContainer(modelContainer)
+        .environment(\.modelContext, modelContainer.mainContext)
+
+        let hostingView = NSHostingView(rootView: AnyView(contentView))
+        hostingView.frame = window.contentView?.bounds ?? .zero
+        hostingView.autoresizingMask = [.width, .height]
+        hostingView.wantsLayer = true
+        hostingView.layer?.backgroundColor = NSColor.clear.cgColor
+
+        window.contentView?.addSubview(hostingView)
+        self.hostingView = hostingView
     }
 
     func toggleWindow() {
-        if isVisible {
+        createWindowIfNeeded()
+        window?.reconcilePresentationState()
+
+        if window?.shouldHideOnToggle == true {
             hideWindow()
         } else {
             showWindow()
@@ -58,15 +65,20 @@ class ClipboardHistoryWindowManager {
     }
 
     func showWindow() {
-        guard let window = window else { return }
+        createWindowIfNeeded()
+        guard let window else {
+            AppLogger.lifecycle.error(
+                "History window could not be created before presentation"
+            )
+            return
+        }
+
         window.show()
-        isVisible = true
     }
 
     func hideWindow(restorePreviousApp: Bool = true) {
-        guard isVisible, let window = window else { return }
+        guard let window else { return }
         window.hide(restorePreviousApp: restorePreviousApp)
-        isVisible = false
     }
     
     func hideWindowAndPaste(completion: @escaping () -> Void) {
@@ -75,6 +87,9 @@ class ClipboardHistoryWindowManager {
             return 
         }
         window.hideAndPaste(completion: completion)
-        isVisible = false
+    }
+
+    func recoverAfterSystemEvent() {
+        window?.resetAfterSystemEvent()
     }
 }

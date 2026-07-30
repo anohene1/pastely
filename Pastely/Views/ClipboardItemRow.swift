@@ -145,10 +145,26 @@ struct ClipboardItemCard: View {
     }
 
     private func extractColor() {
-        if let appIcon = getAppIcon() {
+        guard let bundleIdentifier = item.sourceAppBundleID else { return }
+
+        let cache = SourceApplicationPresentationCache.shared
+        if let cachedColor = cache.dominantColor(
+            for: bundleIdentifier
+        ) {
+            extractedColor = cachedColor
+            return
+        }
+
+        if let appIcon = cache.icon(for: bundleIdentifier) {
             DispatchQueue.global(qos: .userInitiated).async {
                 let color = ImageColorExtractor.dominantColor(from: appIcon)
                 DispatchQueue.main.async {
+                    if let color {
+                        cache.storeDominantColor(
+                            color,
+                            for: bundleIdentifier
+                        )
+                    }
                     self.extractedColor = color
                 }
             }
@@ -222,7 +238,9 @@ struct ClipboardItemCard: View {
     
     private func getAppIcon() -> NSImage? {
         guard let bundleID = item.sourceAppBundleID else { return nil }
-        return NSWorkspace.shared.icon(forFile: NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)?.path ?? "")
+        return SourceApplicationPresentationCache.shared.icon(
+            for: bundleID
+        )
     }
 
     // MARK: - Content Previews
