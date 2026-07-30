@@ -63,9 +63,9 @@ class ClipboardHistoryWindowManager {
         isVisible = true
     }
 
-    func hideWindow() {
+    func hideWindow(restorePreviousApp: Bool = true) {
         guard isVisible, let window = window else { return }
-        window.hide()
+        window.hide(restorePreviousApp: restorePreviousApp)
         isVisible = false
     }
     

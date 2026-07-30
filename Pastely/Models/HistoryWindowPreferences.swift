@@ -49,8 +49,8 @@ enum HistoryWindowStyle: String, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .floating: "Floating"
-        case .edgePanel: "Notification Center"
+        case .floating: "Glass"
+        case .edgePanel: "Ambient"
         }
     }
 }

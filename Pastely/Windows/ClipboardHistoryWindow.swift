@@ -21,6 +21,7 @@ class ClipboardHistoryWindow: NSPanel {
     private var activePosition = HistoryWindowPosition.bottom
     private var activeAnimation = HistoryWindowAnimation.scale
     private var activeStyle = HistoryWindowStyle.floating
+    private var restoresPreviousAppAfterHiding = true
     var onWindowClosed: (() -> Void)?
 
     init() {
@@ -169,11 +170,13 @@ class ClipboardHistoryWindow: NSPanel {
         }
     }
 
-    func hide() {
+    func hide(restorePreviousApp: Bool = true) {
+        restoresPreviousAppAfterHiding = restorePreviousApp
         hideWithCompletion(completion: nil)
     }
     
     func hideAndPaste(completion: @escaping () -> Void) {
+        restoresPreviousAppAfterHiding = true
         hideWithCompletion(completion: completion)
     }
 
@@ -248,7 +251,7 @@ class ClipboardHistoryWindow: NSPanel {
             self.setFrame(restingFrame, display: false, animate: false)
         }
 
-        if let previousApp {
+        if restoresPreviousAppAfterHiding, let previousApp {
             previousApp.activate(options: [])
         }
 
