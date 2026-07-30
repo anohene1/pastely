@@ -80,9 +80,26 @@ struct ClipboardHistoryView: View {
     case .right:
       return CGSize(width: 18, height: 0)
     case .top:
-      return CGSize(width: 0, height: -18)
+      return CGSize(width: 0, height: -48)
     case .bottom:
-      return CGSize(width: 0, height: 18)
+      return CGSize(width: 0, height: 48)
+    }
+  }
+
+  private var blurFieldHeight: CGFloat? {
+    usesVerticalLayout ? nil : 350
+  }
+
+  private var horizontalContentOffset: CGFloat {
+    guard usesEdgePanelStyle else { return 0 }
+
+    switch windowPosition {
+    case .top:
+      return -30
+    case .bottom:
+      return 30
+    case .left, .right:
+      return 0
     }
   }
 
@@ -129,8 +146,10 @@ struct ClipboardHistoryView: View {
       if usesEdgePanelStyle {
         ZStack {
           CardsListBackdrop(position: windowPosition)
+            .id(windowPosition)
           EdgeBlurTint(position: windowPosition)
         }
+        .frame(height: blurFieldHeight)
         .padding(10)
         .offset(
           x: blurFieldOffset.width,
@@ -209,6 +228,7 @@ struct ClipboardHistoryView: View {
         width: usesEdgePanelStyle && usesVerticalLayout ? 340 : nil,
         height: usesEdgePanelStyle && !usesVerticalLayout ? 310 : nil
       )
+      .offset(y: horizontalContentOffset)
     }
     .modifier(HistoryWindowSurfaceModifier(isNotificationCenterStyle: usesEdgePanelStyle))
     .ignoresSafeArea()

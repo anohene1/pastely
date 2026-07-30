@@ -26,13 +26,20 @@ struct CardsListBackdrop: NSViewRepresentable {
 struct EdgeBlurTint: View {
   let position: HistoryWindowPosition
 
+  private var gradientStops: [Gradient.Stop] {
+    [
+      .init(color: .clear, location: 0),
+      .init(
+        color: .black.opacity(0.07),
+        location: position.isVertical ? 0.3 : 0.42
+      ),
+      .init(color: .black.opacity(0.07), location: 1),
+    ]
+  }
+
   private var canonicalGradient: LinearGradient {
     LinearGradient(
-      stops: [
-        .init(color: .clear, location: 0),
-        .init(color: .black.opacity(0.07), location: 0.3),
-        .init(color: .black.opacity(0.07), location: 1),
-      ],
+      stops: gradientStops,
       startPoint: position.isVertical ? .leading : .top,
       endPoint: position.isVertical ? .trailing : .bottom
     )
@@ -46,6 +53,25 @@ struct EdgeBlurTint: View {
     position == .top ? -1 : 1
   }
 
+  private var verticalMaskStops: [Gradient.Stop] {
+    if !position.isVertical {
+      return [
+        .init(color: .clear, location: 0),
+        .init(color: .white, location: 0.035),
+        .init(color: .white, location: 0.76),
+        .init(color: .clear, location: 0.89),
+        .init(color: .clear, location: 1),
+      ]
+    }
+
+    return [
+      .init(color: .clear, location: 0),
+      .init(color: .white, location: 0.025),
+      .init(color: .white, location: 0.975),
+      .init(color: .clear, location: 1),
+    ]
+  }
+
   var body: some View {
     Rectangle()
       .fill(canonicalGradient)
@@ -53,12 +79,7 @@ struct EdgeBlurTint: View {
         Rectangle()
           .fill(
             LinearGradient(
-              stops: [
-                .init(color: .clear, location: 0),
-                .init(color: .white, location: 0.025),
-                .init(color: .white, location: 0.975),
-                .init(color: .clear, location: 1),
-              ],
+              stops: verticalMaskStops,
               startPoint: .top,
               endPoint: .bottom
             )
@@ -240,10 +261,10 @@ final class TintFreeBackdropView: NSView {
           fadeLength = w * 0.3
         case .top:
           distanceFromFreeEdge = py
-          fadeLength = h * 0.28
+          fadeLength = h * 0.42
         case .bottom:
           distanceFromFreeEdge = h - py
-          fadeLength = h * 0.28
+          fadeLength = h * 0.42
         }
         let directionalStrength = smoothstep(
           distanceFromFreeEdge / fadeLength
@@ -253,10 +274,24 @@ final class TintFreeBackdropView: NSView {
           smoothstep(px / edgeFeather),
           smoothstep((w - px) / edgeFeather)
         )
-        let verticalEdge = min(
-          smoothstep(py / edgeFeather),
-          smoothstep((h - py) / edgeFeather)
-        )
+        let verticalEdge: CGFloat
+        switch position {
+        case .top:
+          verticalEdge = min(
+            smoothstep(py / edgeFeather),
+            smoothstep((h - 40 - py) / edgeFeather)
+          )
+        case .bottom:
+          verticalEdge = min(
+            smoothstep((py - 40) / edgeFeather),
+            smoothstep((h - py) / edgeFeather)
+          )
+        case .left, .right:
+          verticalEdge = min(
+            smoothstep(py / edgeFeather),
+            smoothstep((h - py) / edgeFeather)
+          )
+        }
         let strength =
           directionalStrength
           * horizontalEdge
