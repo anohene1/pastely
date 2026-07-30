@@ -6,8 +6,9 @@
 //
 
 import AppKit
+import SwiftUI
 
-class StatusBarManager {
+final class StatusBarManager {
     static let shared = StatusBarManager()
 
     private var statusItem: NSStatusItem?
@@ -43,6 +44,13 @@ class StatusBarManager {
     private func showMenu() {
         let menu = NSMenu()
 
+    let settingsItem = NSMenuItem()
+    settingsItem.view = NSHostingView(
+      rootView: MenuBarSettingsLink()
+    )
+    menu.addItem(settingsItem)
+        menu.addItem(.separator())
+
         let quitItem = NSMenuItem(title: "Quit Pastely", action: #selector(quitApp), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
@@ -56,7 +64,7 @@ class StatusBarManager {
         }
     }
 
-    @objc private func quitApp() {
+  @objc private func quitApp() {
         NSApplication.shared.terminate(nil)
     }
 }
