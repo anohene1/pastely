@@ -18,6 +18,9 @@ struct SettingsView: View {
     @AppStorage("launchAtLogin") private var launchAtLogin: Bool = false
     @AppStorage("rememberHistorySearch") private var rememberHistorySearch = false
     @AppStorage("rememberHistoryScrollPosition") private var rememberHistoryScrollPosition = false
+    @AppStorage("historyWindowPosition") private var historyWindowPosition = HistoryWindowPosition.bottom.rawValue
+    @AppStorage("historyWindowAnimation") private var historyWindowAnimation = HistoryWindowAnimation.scale.rawValue
+    @AppStorage("historyWindowStyle") private var historyWindowStyle = HistoryWindowStyle.floating.rawValue
 
     var body: some View {
         Form {
@@ -56,6 +59,27 @@ struct SettingsView: View {
             }
 
             Section("History Window") {
+                Picker("Style", selection: $historyWindowStyle) {
+                    ForEach(HistoryWindowStyle.allCases) { style in
+                        Text(style.displayName).tag(style.rawValue)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                Picker("Position", selection: $historyWindowPosition) {
+                    ForEach(HistoryWindowPosition.allCases) { position in
+                        Text(position.displayName).tag(position.rawValue)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                Picker("Animation", selection: $historyWindowAnimation) {
+                    ForEach(HistoryWindowAnimation.allCases) { animation in
+                        Text(animation.displayName).tag(animation.rawValue)
+                    }
+                }
+                .pickerStyle(.segmented)
+
                 Toggle("Remember search query", isOn: $rememberHistorySearch)
                 Toggle("Remember scroll position", isOn: $rememberHistoryScrollPosition)
 
@@ -119,6 +143,25 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .frame(width: 450, height: 500)
+        .onAppear {
+            dismissHistoryWindow()
+        }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in
+                    dismissHistoryWindow()
+                }
+        )
+        .onChange(of: historyWindowStyle) { _, _ in
+            dismissHistoryWindow()
+        }
+        .onChange(of: historyWindowPosition) { _, _ in
+            dismissHistoryWindow()
+        }
+    }
+
+    private func dismissHistoryWindow() {
+        ClipboardHistoryWindowManager.shared.hideWindow()
     }
 
     private func calculateStorageSize() -> String {

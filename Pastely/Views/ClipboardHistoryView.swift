@@ -14,11 +14,61 @@ struct ClipboardHistoryView: View {
 
     @AppStorage("rememberHistorySearch") private var rememberHistorySearch = false
     @AppStorage("rememberHistoryScrollPosition") private var rememberHistoryScrollPosition = false
+    @AppStorage("historyWindowPosition") private var historyWindowPosition = HistoryWindowPosition.bottom.rawValue
+    @AppStorage("historyWindowStyle") private var historyWindowStyle = HistoryWindowStyle.floating.rawValue
     @State private var searchText = ""
     @State private var selectedIndex: Int = 0
     @State private var historySessionID = UUID()
 
     let onDismiss: () -> Void
+
+    private var usesVerticalLayout: Bool {
+        HistoryWindowPosition(rawValue: historyWindowPosition)?.isVertical ?? false
+    }
+
+    private var usesEdgePanelStyle: Bool {
+        HistoryWindowStyle(rawValue: historyWindowStyle) == .edgePanel
+    }
+
+    private var windowPosition: HistoryWindowPosition {
+        HistoryWindowPosition(rawValue: historyWindowPosition) ?? .bottom
+    }
+
+    private var contentAlignment: Alignment {
+        switch windowPosition {
+        case .bottom:
+            return .bottom
+        case .top:
+            return .top
+        case .left:
+            return .leading
+        case .right:
+            return .trailing
+        }
+    }
+
+    private var contentPadding: CGFloat {
+        usesEdgePanelStyle ? 12 : 20
+    }
+
+    private var blurFieldOffset: CGSize {
+        let distance: CGFloat = 18
+
+        switch windowPosition {
+        case .left:
+            return CGSize(width: -distance, height: 0)
+        case .right:
+            return CGSize(width: distance, height: 0)
+        case .top:
+            return CGSize(width: 0, height: -distance)
+        case .bottom:
+            return CGSize(width: 0, height: distance)
+        }
+    }
+
+    private var cardSpacing: CGFloat {
+        usesEdgePanelStyle ? 12 : 20
+    }
 
     private var filteredItems: [ClipboardItem] {
         if searchText.isEmpty {
@@ -55,109 +105,92 @@ struct ClipboardHistoryView: View {
     }
 
     var body: some View {
-        ZStack {
+        ZStack(alignment: contentAlignment) {
+            if usesEdgePanelStyle {
+                ZStack {
+                    CardsListBackdrop(position: windowPosition)
+                    EdgeBlurTint(position: windowPosition)
+                }
+                .padding(10)
+                .offset(
+                    x: blurFieldOffset.width,
+                    y: blurFieldOffset.height
+                )
+            }
+
             // Main Content
             VStack(spacing: 0) {
                 // Header Area
-                HStack(spacing: 16) {
-                
-                    
-                    Spacer()
-                    
-                    // Search Bar - Slightly more solid
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundStyle(.secondary)
-                        
-                        TextField("Search clipboard...", text: $searchText)
-                            .textFieldStyle(.plain)
-                            .font(.body)
-                        
-                        if !searchText.isEmpty {
-                            Button(action: { searchText = "" }) {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(.secondary)
+                Group {
+                    if usesVerticalLayout {
+                        HStack(spacing: 12) {
+                            searchField
+                                .frame(maxWidth: .infinity)
+                            windowControls
+                        }
+                    } else {
+                        ZStack {
+                            searchField
+                                .frame(width: 300)
+
+                            HStack {
+                                Spacer()
+                                windowControls
                             }
-                            .buttonStyle(.plain)
                         }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(
-                        RoundedRectangle(cornerRadius: 10)
-                            .fill(.white.opacity(0.15))
-                    )
-                    .frame(width: 300)
-                    
-                    Spacer()
-
-                    // Settings Button
-                    SettingsLink {
-                        Image(systemName: "gearshape.fill")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.8))
-                            .padding(8)
-                            .background(Circle().fill(.white.opacity(0.1)))
-                    }
-                    .buttonStyle(.plain)
-
-                    // Close Button
-                    Button(action: {
-                        ClipboardHistoryWindowManager.shared.hideWindow()
-                    }) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.8))
-                            .padding(8)
-                            .background(Circle().fill(.white.opacity(0.1)))
-                    }
-                    .buttonStyle(.plain)
-                    .keyboardShortcut(.escape, modifiers: [])
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 20)
+                .padding(.horizontal, contentPadding)
+                .padding(.top, contentPadding)
                 
                 // Content Area
                 if filteredItems.isEmpty {
                     emptyStateView
                 } else {
-                    ScrollViewReader { proxy in
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            LazyHStack(spacing: 20) {
-                                ForEach(Array(filteredItems.enumerated()), id: \.element.id) { index, item in
-                                    ClipboardItemCard(
-                                        item: item,
-                                        isSelected: selectedIndex == index,
-                                        onTap: {
-                                            // Don't animate selection - just paste directly
-                                            pasteFromClipboard(item)
-                                        },
-                                        onDelete: {
-                                            deleteItem(item)
+                    ZStack {
+                        ScrollViewReader { proxy in
+                            Group {
+                                if usesVerticalLayout {
+                                    ScrollView(.vertical, showsIndicators: false) {
+                                        LazyVStack(spacing: cardSpacing) {
+                                            ForEach(Array(filteredItems.enumerated()), id: \.element.id) { index, item in
+                                                clipboardCard(for: item, at: index)
+                                            }
                                         }
-                                    )
-                                    .id(item.id) // Use item ID, not index
-                                    .transition(.scale.combined(with: .opacity))
+                                        .padding(.horizontal, contentPadding)
+                                    }
+                                    .contentMargins(.vertical, contentPadding, for: .scrollContent)
+                                } else {
+                                    ScrollView(.horizontal, showsIndicators: false) {
+                                        LazyHStack(spacing: cardSpacing) {
+                                            ForEach(Array(filteredItems.enumerated()), id: \.element.id) { index, item in
+                                                clipboardCard(for: item, at: index)
+                                            }
+                                        }
+                                        .padding(.vertical, contentPadding)
+                                    }
+                                    .contentMargins(.horizontal, contentPadding, for: .scrollContent)
                                 }
                             }
-                            .padding(.vertical, 20)
-                        }
-                        .contentMargins(.horizontal, 20, for: .scrollContent)
-                        .onChange(of: selectedIndex) { _, newIndex in
-                            // Scroll to the selected item by its ID
-                            if newIndex >= 0 && newIndex < filteredItems.count {
-                                withAnimation(.easeOut(duration: 0.2)) {
-                                    proxy.scrollTo(filteredItems[newIndex].id, anchor: .center)
+                            .onChange(of: selectedIndex) { _, newIndex in
+                                // Scroll to the selected item by its ID
+                                if newIndex >= 0 && newIndex < filteredItems.count {
+                                    withAnimation(.easeOut(duration: 0.2)) {
+                                        proxy.scrollTo(filteredItems[newIndex].id, anchor: .center)
+                                    }
                                 }
                             }
                         }
+                        .id(historySessionID)
                     }
-                    .id(historySessionID)
                 }
             }
+            .frame(
+                width: usesEdgePanelStyle && usesVerticalLayout ? 340 : nil,
+                height: usesEdgePanelStyle && !usesVerticalLayout ? 310 : nil
+            )
         }
-        .compatibilityGlassEffect(cornerRadius: 24)
-        .clipShape(RoundedRectangle(cornerRadius: 24))
+        .modifier(HistoryWindowSurfaceModifier(isNotificationCenterStyle: usesEdgePanelStyle))
         .ignoresSafeArea()
         .background(
             KeyboardNavigationView(
@@ -178,6 +211,72 @@ struct ClipboardHistoryView: View {
                 historySessionID = UUID()
             }
         }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+
+            TextField("Search clipboard...", text: $searchText)
+                .textFieldStyle(.plain)
+                .font(.body)
+
+            if !searchText.isEmpty {
+                Button(action: { searchText = "" }) {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .fill(.white.opacity(0.15))
+        )
+    }
+
+    private var windowControls: some View {
+        HStack(spacing: 16) {
+            SettingsLink {
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .padding(8)
+                    .background(Circle().fill(.white.opacity(0.1)))
+            }
+            .buttonStyle(.plain)
+
+            Button(action: {
+                ClipboardHistoryWindowManager.shared.hideWindow()
+            }) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .padding(8)
+                    .background(Circle().fill(.white.opacity(0.1)))
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(.escape, modifiers: [])
+        }
+    }
+
+    private func clipboardCard(for item: ClipboardItem, at index: Int) -> some View {
+        ClipboardItemCard(
+            item: item,
+            isSelected: selectedIndex == index,
+            onTap: {
+                pasteFromClipboard(item)
+            },
+            onDelete: {
+                deleteItem(item)
+            },
+            cardWidth: usesVerticalLayout ? 300 : 240
+        )
+        .id(item.id)
+        .transition(.scale.combined(with: .opacity))
     }
     
     // MARK: - Actions
@@ -334,6 +433,308 @@ struct VisualEffectView: NSViewRepresentable {
     }
 }
 
+/// A single tint-free backdrop blur behind the complete cards list.
+/// Unlike NSVisualEffectView, this adds no semantic material color.
+private struct CardsListBackdrop: NSViewRepresentable {
+    let position: HistoryWindowPosition
+
+    func makeNSView(context: Context) -> TintFreeBackdropView {
+        TintFreeBackdropView(
+            blurRadius: 2,
+            position: position
+        )
+    }
+
+    func updateNSView(_ nsView: TintFreeBackdropView, context: Context) {
+        nsView.blurRadius = 2
+        nsView.position = position
+    }
+}
+
+private struct EdgeBlurTint: View {
+    let position: HistoryWindowPosition
+
+    private var gradient: LinearGradient {
+        switch position {
+        case .left:
+            return LinearGradient(
+                stops: [
+                    .init(color: .black.opacity(0.07), location: 0),
+                    .init(color: .black.opacity(0.07), location: 0.7),
+                    .init(color: .clear, location: 1)
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+        case .right:
+            return LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0),
+                    .init(color: .black.opacity(0.07), location: 0.3),
+                    .init(color: .black.opacity(0.07), location: 1)
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+        case .top:
+            return LinearGradient(
+                stops: [
+                    .init(color: .black.opacity(0.07), location: 0),
+                    .init(color: .black.opacity(0.07), location: 0.7),
+                    .init(color: .clear, location: 1)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        case .bottom:
+            return LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0),
+                    .init(color: .black.opacity(0.07), location: 0.3),
+                    .init(color: .black.opacity(0.07), location: 1)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+    }
+
+    var body: some View {
+        Rectangle()
+            .fill(gradient)
+            .mask(
+                Rectangle()
+                    .fill(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0),
+                                .init(color: .white, location: 0.025),
+                                .init(color: .white, location: 0.975),
+                                .init(color: .clear, location: 1)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .mask(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0),
+                                .init(color: .white, location: 0.05),
+                                .init(color: .white, location: 0.95),
+                                .init(color: .clear, location: 1)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+            )
+            .allowsHitTesting(false)
+    }
+}
+
+private final class TintFreeBackdropView: NSView {
+    private let backdropLayer: CALayer?
+    private var blurFilter: AnyObject?
+    private var blurMaskSize = CGSize.zero
+
+    var blurRadius: CGFloat {
+        didSet {
+            blurFilter?.setValue(blurRadius, forKey: "inputRadius")
+            backdropLayer?.setNeedsDisplay()
+        }
+    }
+
+    var position: HistoryWindowPosition {
+        didSet {
+            guard position != oldValue else { return }
+            blurMaskSize = .zero
+            needsLayout = true
+        }
+    }
+
+    init(
+        blurRadius: CGFloat,
+        position: HistoryWindowPosition
+    ) {
+        self.blurRadius = blurRadius
+        self.position = position
+
+        if let backdropType = NSClassFromString("CABackdropLayer") as? CALayer.Type {
+            backdropLayer = backdropType.init()
+        } else {
+            backdropLayer = nil
+        }
+
+        super.init(frame: .zero)
+
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.clear.cgColor
+        layer?.isOpaque = false
+        layer?.masksToBounds = true
+
+        guard let backdropLayer else { return }
+
+        backdropLayer.backgroundColor = NSColor.clear.cgColor
+        backdropLayer.isOpaque = false
+        backdropLayer.masksToBounds = true
+        backdropLayer.setValue(1, forKey: "scale")
+        backdropLayer.setValue(true, forKey: "allowsGroupOpacity")
+        backdropLayer.setValue(true, forKey: "enabled")
+        backdropLayer.setValue(true, forKey: "windowServerAware")
+        backdropLayer.setValue(false, forKey: "disablesOccludedBackdropBlurs")
+
+        let filterClass: AnyObject? = NSClassFromString("CAFilter")
+        let selector = NSSelectorFromString("filterWithType:")
+
+        if let filterClass,
+           filterClass.responds(to: selector),
+           let filter = filterClass.perform(
+               selector,
+               with: "variableBlur"
+           )?.takeUnretainedValue() as AnyObject? {
+            filter.setValue(blurRadius, forKey: "inputRadius")
+            filter.setValue(true, forKey: "inputNormalizeEdges")
+            blurFilter = filter
+            backdropLayer.filters = [filter]
+        }
+
+        layer?.addSublayer(backdropLayer)
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        backdropLayer?.frame = bounds
+        CATransaction.commit()
+
+        updateBlurMaskIfNeeded()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        backdropLayer?.setValue(window != nil, forKey: "enabled")
+        backdropLayer?.setValue(true, forKey: "windowServerAware")
+        backdropLayer?.setValue(false, forKey: "disablesOccludedBackdropBlurs")
+    }
+
+    /// White keeps the requested blur strength through 60% of the radius.
+    /// The grayscale ramp then reduces the blur itself to zero at the edge,
+    /// avoiding any layer mask that would disable backdrop capture.
+    private func updateBlurMaskIfNeeded() {
+        let size = bounds.size
+        guard size.width > 0, size.height > 0, size != blurMaskSize else {
+            return
+        }
+
+        blurMaskSize = size
+
+        guard let mask = Self.directionalBlurMask(
+            for: size,
+            position: position
+        ) else { return }
+        blurFilter?.setValue(mask, forKey: "inputMaskImage")
+        backdropLayer?.filters = blurFilter.map { [$0] }
+        backdropLayer?.setNeedsDisplay()
+    }
+
+    private static func directionalBlurMask(
+        for size: CGSize,
+        position: HistoryWindowPosition
+    ) -> CGImage? {
+        let width = max(1, Int(ceil(size.width)))
+        let height = max(1, Int(ceil(size.height)))
+        let edgeFeather: CGFloat = 24
+        var pixels = [UInt8](
+            repeating: 0,
+            count: width * height * 4
+        )
+
+        func smoothstep(_ value: CGFloat) -> CGFloat {
+            let t = min(1, max(0, value))
+            return t * t * (3 - (2 * t))
+        }
+
+        for y in 0..<height {
+            for x in 0..<width {
+                let px = CGFloat(x) + 0.5
+                let py = CGFloat(y) + 0.5
+                let w = CGFloat(width)
+                let h = CGFloat(height)
+
+                let directionalStrength: CGFloat
+                switch position {
+                case .left:
+                    directionalStrength = smoothstep(
+                        (w - px) / (w * 0.3)
+                    )
+                case .right:
+                    directionalStrength = smoothstep(
+                        px / (w * 0.3)
+                    )
+                case .top:
+                    directionalStrength = smoothstep(
+                        py / (h * 0.28)
+                    )
+                case .bottom:
+                    directionalStrength = smoothstep(
+                        (h - py) / (h * 0.28)
+                    )
+                }
+
+                let horizontalEdge = min(
+                    smoothstep(px / edgeFeather),
+                    smoothstep((w - px) / edgeFeather)
+                )
+                let verticalEdge = min(
+                    smoothstep(py / edgeFeather),
+                    smoothstep((h - py) / edgeFeather)
+                )
+                let strength = directionalStrength
+                    * horizontalEdge
+                    * verticalEdge
+                let alpha = UInt8(
+                    min(255, max(0, Int((strength * 255).rounded())))
+                )
+                let offset = ((y * width) + x) * 4
+
+                // Premultiplied white; the filter reads the alpha ramp.
+                pixels[offset] = alpha
+                pixels[offset + 1] = alpha
+                pixels[offset + 2] = alpha
+                pixels[offset + 3] = alpha
+            }
+        }
+
+        guard let provider = CGDataProvider(
+            data: Data(pixels) as CFData
+        ) else {
+            return nil
+        }
+
+        return CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(
+                rawValue: CGImageAlphaInfo.premultipliedLast.rawValue
+            ),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: true,
+            intent: .defaultIntent
+        )
+    }
+}
+
 // MARK: - Keyboard Navigation Handler
 struct KeyboardNavigationView: NSViewRepresentable {
     @Binding var selectedIndex: Int
@@ -417,9 +818,9 @@ class KeyboardHandlingView: NSView {
     
     override func keyDown(with event: NSEvent) {
         switch event.keyCode {
-        case 123: // Left arrow
+        case 123, 126: // Left or up arrow
             coordinator?.navigateLeft()
-        case 124: // Right arrow
+        case 124, 125: // Right or down arrow
             coordinator?.navigateRight()
         case 36: // Return/Enter
             coordinator?.handleEnter()
@@ -476,6 +877,22 @@ class KeyboardHandlingView: NSView {
         // Become first responder when added to window
         DispatchQueue.main.async {
             self.window?.makeFirstResponder(self)
+        }
+    }
+}
+
+private struct HistoryWindowSurfaceModifier: ViewModifier {
+    let isNotificationCenterStyle: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if isNotificationCenterStyle {
+            content
+                .background(Color.clear)
+        } else {
+            content
+                .compatibilityGlassEffect(cornerRadius: 24)
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         }
     }
 }

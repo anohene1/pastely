@@ -17,6 +17,10 @@ class ClipboardHistoryWindow: NSPanel {
     private var clickOutsideMonitor: Any?
     private var escapeMonitor: Any?
     private var previousApp: NSRunningApplication?
+    private var restingFrame: NSRect?
+    private var activePosition = HistoryWindowPosition.bottom
+    private var activeAnimation = HistoryWindowAnimation.scale
+    private var activeStyle = HistoryWindowStyle.floating
     var onWindowClosed: (() -> Void)?
 
     init() {
@@ -79,33 +83,58 @@ class ClipboardHistoryWindow: NSPanel {
             screen.frame.contains(mouseLocation)
         } ?? NSScreen.main
 
-        guard let screenFrame = currentScreen?.frame else { return }
+        guard let currentScreen else { return }
+        let screenFrame = currentScreen.visibleFrame
 
-        let windowWidth: CGFloat = screenFrame.width - 20 // 10px padding on each side
-        let windowHeight: CGFloat = 310
-        let xPosition = screenFrame.origin.x + 10
-        let yPosition = screenFrame.origin.y + 10
-        let finalFrame = NSRect(x: xPosition, y: yPosition, width: windowWidth, height: windowHeight)
+        activePosition = HistoryWindowPosition(
+            rawValue: UserDefaults.standard.string(forKey: "historyWindowPosition") ?? ""
+        ) ?? .bottom
+        activeAnimation = HistoryWindowAnimation(
+            rawValue: UserDefaults.standard.string(forKey: "historyWindowAnimation") ?? ""
+        ) ?? .scale
+        activeStyle = HistoryWindowStyle(
+            rawValue: UserDefaults.standard.string(forKey: "historyWindowStyle") ?? ""
+        ) ?? .floating
+        self.hasShadow = activeStyle == .floating
 
-        // Set final position while hidden
-        self.setFrame(finalFrame, display: false, animate: false)
+        let finalFrame = windowFrame(
+            for: activePosition,
+            style: activeStyle,
+            in: screenFrame
+        )
+        restingFrame = finalFrame
         self.alphaValue = 0.0
 
-        // Set up content view for animation
-        guard let contentView = self.contentView, let layer = contentView.layer else { return }
+        switch activeAnimation {
+        case .scale:
+            showWithScaleAnimation(at: finalFrame)
+        case .slide:
+            showWithSlideAnimation(at: finalFrame, in: screenFrame)
+        }
 
-        // Set anchor point to center for scaling
+        // Start monitoring for events
+        startEventMonitoring()
+
+        // Notify that window is shown so views can reset their state
+        NotificationCenter.default.post(name: .clipboardHistoryWindowDidShow, object: nil)
+    }
+
+    private func showWithScaleAnimation(at finalFrame: NSRect) {
+        self.setFrame(finalFrame, display: false, animate: false)
+
+        guard let contentView = self.contentView, let layer = contentView.layer else {
+            self.alphaValue = 1.0
+            self.makeKeyAndOrderFront(nil)
+            return
+        }
+
         layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
         layer.position = CGPoint(x: contentView.bounds.midX, y: contentView.bounds.midY)
 
-        // Set initial scale (larger)
         let startScale = CATransform3DMakeScale(1.15, 1.15, 1.0)
         layer.transform = startScale
-
-        // Show window (transparent and scaled up)
         self.makeKeyAndOrderFront(nil)
 
-        // Create spring animation for scale (spring down from large to normal)
         let springAnimation = CASpringAnimation(keyPath: "transform")
         springAnimation.fromValue = NSValue(caTransform3D: startScale)
         springAnimation.toValue = NSValue(caTransform3D: CATransform3DIdentity)
@@ -117,18 +146,27 @@ class ClipboardHistoryWindow: NSPanel {
         springAnimation.fillMode = .forwards
         springAnimation.isRemovedOnCompletion = false
 
-        // Apply animations
         layer.add(springAnimation, forKey: "springScale")
         self.animator().alphaValue = 1.0
-
-        // Set final values
         layer.transform = CATransform3DIdentity
+    }
 
-        // Start monitoring for events
-        startEventMonitoring()
+    private func showWithSlideAnimation(at finalFrame: NSRect, in screenFrame: NSRect) {
+        let startFrame = offscreenFrame(
+            from: finalFrame,
+            toward: activePosition,
+            in: screenFrame
+        )
 
-        // Notify that window is shown so views can reset their state
-        NotificationCenter.default.post(name: .clipboardHistoryWindowDidShow, object: nil)
+        self.setFrame(startFrame, display: false, animate: false)
+        self.makeKeyAndOrderFront(nil)
+
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.18
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            self.animator().setFrame(finalFrame, display: true)
+            self.animator().alphaValue = 1.0
+        }
     }
 
     func hide() {
@@ -145,13 +183,21 @@ class ClipboardHistoryWindow: NSPanel {
 
         stopEventMonitoring()
 
+        switch activeAnimation {
+        case .scale:
+            hideWithScaleAnimation(completion: completion)
+        case .slide:
+            hideWithSlideAnimation(completion: completion)
+        }
+    }
+
+    private func hideWithScaleAnimation(completion: (() -> Void)?) {
         guard let contentView = self.contentView, let layer = contentView.layer else {
             self.orderOut(nil)
-            completion?()
+            finishHiding(completion: completion)
             return
         }
 
-        // Create spring animation for scale up (normal to larger)
         let endScale = CATransform3DMakeScale(1.15, 1.15, 1.0)
         let springAnimation = CASpringAnimation(keyPath: "transform")
         springAnimation.fromValue = NSValue(caTransform3D: CATransform3DIdentity)
@@ -164,33 +210,119 @@ class ClipboardHistoryWindow: NSPanel {
         springAnimation.fillMode = .forwards
         springAnimation.isRemovedOnCompletion = false
 
-        // Apply animation
         layer.add(springAnimation, forKey: "springScaleUp")
         layer.transform = endScale
 
-        // Fade out
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.2
             self.animator().alphaValue = 0.0
         }, completionHandler: {
-            self.orderOut(nil)
-
-            // Reset transform for next show
             layer.removeAllAnimations()
             layer.transform = CATransform3DIdentity
-
-            // Restore focus to the previously active application
-            if let previousApp = self.previousApp {
-                previousApp.activate(options: [])
-            }
-
-            // Give a moment for focus to fully transfer, then call completion
-            if let completion = completion {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                    completion()
-                }
-            }
+            self.finishHiding(completion: completion)
         })
+    }
+
+    private func hideWithSlideAnimation(completion: (() -> Void)?) {
+        let screenFrame = self.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? self.frame
+        let targetFrame = offscreenFrame(
+            from: restingFrame ?? self.frame,
+            toward: activePosition,
+            in: screenFrame
+        )
+
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.15
+            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            self.animator().setFrame(targetFrame, display: true)
+            self.animator().alphaValue = 0.0
+        }, completionHandler: {
+            self.finishHiding(completion: completion)
+        })
+    }
+
+    private func finishHiding(completion: (() -> Void)?) {
+        self.orderOut(nil)
+
+        if let restingFrame {
+            self.setFrame(restingFrame, display: false, animate: false)
+        }
+
+        if let previousApp {
+            previousApp.activate(options: [])
+        }
+
+        if let completion {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                completion()
+            }
+        }
+    }
+
+    private func windowFrame(
+        for position: HistoryWindowPosition,
+        style: HistoryWindowStyle,
+        in screenFrame: NSRect
+    ) -> NSRect {
+        let outerPadding: CGFloat = style == .floating ? 10 : 0
+        let preferredSideWidth: CGFloat = style == .edgePanel ? 480 : 340
+        let sideWidth = min(
+            preferredSideWidth,
+            screenFrame.width - (outerPadding * 2)
+        )
+        let horizontalHeight: CGFloat = style == .edgePanel ? 430 : 310
+
+        switch position {
+        case .bottom:
+            return NSRect(
+                x: screenFrame.minX + outerPadding,
+                y: screenFrame.minY + outerPadding,
+                width: screenFrame.width - (outerPadding * 2),
+                height: horizontalHeight
+            )
+        case .top:
+            return NSRect(
+                x: screenFrame.minX + outerPadding,
+                y: screenFrame.maxY - horizontalHeight - outerPadding,
+                width: screenFrame.width - (outerPadding * 2),
+                height: horizontalHeight
+            )
+        case .left:
+            return NSRect(
+                x: screenFrame.minX + outerPadding,
+                y: screenFrame.minY + outerPadding,
+                width: sideWidth,
+                height: screenFrame.height - (outerPadding * 2)
+            )
+        case .right:
+            return NSRect(
+                x: screenFrame.maxX - sideWidth - outerPadding,
+                y: screenFrame.minY + outerPadding,
+                width: sideWidth,
+                height: screenFrame.height - (outerPadding * 2)
+            )
+        }
+    }
+
+    private func offscreenFrame(
+        from frame: NSRect,
+        toward position: HistoryWindowPosition,
+        in screenFrame: NSRect
+    ) -> NSRect {
+        var offscreenFrame = frame
+
+        switch position {
+        case .bottom:
+            offscreenFrame.origin.y = screenFrame.minY - frame.height
+        case .top:
+            offscreenFrame.origin.y = screenFrame.maxY
+        case .left:
+            offscreenFrame.origin.x = screenFrame.minX - frame.width
+        case .right:
+            offscreenFrame.origin.x = screenFrame.maxX
+        }
+
+        return offscreenFrame
     }
 
     private func startEventMonitoring() {

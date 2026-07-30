@@ -15,17 +15,35 @@ struct ClipboardItemCard: View {
     let isSelected: Bool
     let onTap: () -> Void
     let onDelete: () -> Void
+    let cardWidth: CGFloat
 
     @State private var isHovered = false
     @State private var extractedColor: Color?
     
     // Constants
     private let cornerRadius: CGFloat = 16
-    private let cardWidth: CGFloat = 240
     private let cardHeight: CGFloat = 220
     private let headerHeight: CGFloat = 44
 
+    init(
+        item: ClipboardItem,
+        isSelected: Bool,
+        onTap: @escaping () -> Void,
+        onDelete: @escaping () -> Void,
+        cardWidth: CGFloat = 240
+    ) {
+        self.item = item
+        self.isSelected = isSelected
+        self.onTap = onTap
+        self.onDelete = onDelete
+        self.cardWidth = cardWidth
+    }
+
     var body: some View {
+        previewCard
+    }
+
+    private var previewCard: some View {
         VStack(spacing: 0) {
             // MARK: Header
             HStack(alignment: .top) {

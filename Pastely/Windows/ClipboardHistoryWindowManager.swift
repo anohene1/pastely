@@ -36,6 +36,8 @@ class ClipboardHistoryWindowManager {
             let hostingView = NSHostingView(rootView: AnyView(contentView))
             hostingView.frame = window.contentView?.bounds ?? .zero
             hostingView.autoresizingMask = [.width, .height]
+            hostingView.wantsLayer = true
+            hostingView.layer?.backgroundColor = NSColor.clear.cgColor
 
             window.contentView?.addSubview(hostingView)
             self.hostingView = hostingView
@@ -62,7 +64,7 @@ class ClipboardHistoryWindowManager {
     }
 
     func hideWindow() {
-        guard let window = window else { return }
+        guard isVisible, let window = window else { return }
         window.hide()
         isVisible = false
     }
