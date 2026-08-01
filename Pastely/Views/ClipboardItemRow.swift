@@ -91,25 +91,42 @@ struct ClipboardItemCard: View {
 
         contentPreview
 
+        // A pool of the card's own background in the bottom-right
+        // corner, under the metadata. Its frame matches the gradient's
+        // radius, so it finishes fading exactly at its own edges and
+        // nothing cuts it flat.
+        if metadataText != nil {
+          metadataScrim
+            .frame(width: scrimWidth, height: scrimHeight)
+            .frame(
+              maxWidth: .infinity,
+              maxHeight: .infinity,
+              alignment: .bottomTrailing
+            )
+            .allowsHitTesting(false)
+        }
+
         // Footer Overlay (Metadata)
-        VStack {
-          Spacer()
-          HStack {
-            if let metadata = footerText {
-              Text(metadata)
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            }
+        if footerText != nil || metadataText != nil {
+          VStack {
             Spacer()
-            if let extra = metadataText {
-              Text(extra)
-                .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
+            HStack {
+              if let metadata = footerText {
+                Text(metadata)
+                  .font(.system(size: 10))
+                  .foregroundStyle(.secondary)
+                  .lineLimit(1)
+              }
+              Spacer()
+              if let extra = metadataText {
+                Text(extra)
+                  .font(.system(size: 10))
+                  .foregroundStyle(.secondary)
+              }
             }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 8)
           }
-          .padding(.horizontal, 12)
-          .padding(.bottom, 12)
         }
       }
       .frame(width: cardWidth, height: cardHeight - headerHeight)
@@ -241,6 +258,40 @@ struct ClipboardItemCard: View {
     default:
       return nil
     }
+  }
+
+  /// The box the corner blob is drawn in. Wider than it is tall, so the
+  /// pool spreads along the bottom edge rather than climbing the card.
+  private let scrimWidth: CGFloat = 100
+  private let scrimHeight: CGFloat = 50
+
+  /// A soft pool of the card's own background, deepest in the card's
+  /// bottom-right corner and dissolving up and to the left, so the
+  /// metadata reads against whatever content runs beneath it.
+  ///
+  /// Elliptical rather than radial: an ellipse takes its two radii from
+  /// the box's width and height independently, so the blob can be short
+  /// and wide while still reaching full transparency exactly at the
+  /// box's left and top edges. A circle would have to slice through one
+  /// of those edges while still opaque — which is what turns a soft
+  /// glow into a hard rectangle.
+  ///
+  /// Keyed to `controlBackgroundColor` rather than black: the metadata
+  /// uses adaptive text, so the blob has to darken in dark mode and
+  /// lighten in light mode to push contrast the same way in both.
+  private var metadataScrim: some View {
+    let base = Color(nsColor: .controlBackgroundColor)
+    return EllipticalGradient(
+      stops: [
+        .init(color: base.opacity(0.8), location: 0),
+        .init(color: base.opacity(0.6), location: 0.3),
+        .init(color: base.opacity(0.3), location: 0.62),
+        .init(color: base.opacity(0), location: 1),
+      ],
+      center: .bottomTrailing,
+      startRadiusFraction: 0,
+      endRadiusFraction: 1
+    )
   }
 
   private var metadataText: String? {
