@@ -11,6 +11,14 @@ struct LinkPreviewView: View {
   let url: URL
   let fallbackIcon: String
 
+  /// When true and no artwork has arrived, the description strip goes
+  /// clear so the card's translucent base shows through.
+  var translucentChrome: Bool = false
+
+  /// Reports whether OpenGraph artwork loaded, so the owning card can
+  /// switch itself opaque under a real image.
+  var onImageLoad: ((Bool) -> Void)? = nil
+
   @State private var image: NSImage?
   @State private var title: String?
   @State private var isLoading = true
@@ -81,7 +89,11 @@ struct LinkPreviewView: View {
     }
     .padding(10)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(Color(nsColor: .controlBackgroundColor))
+    .background(
+      translucentChrome && image == nil
+        ? Color.clear
+        : Color(nsColor: .controlBackgroundColor)
+    )
   }
 
   private var fallbackTitle: String {
@@ -118,6 +130,7 @@ struct LinkPreviewView: View {
       withAnimation {
         image = loadedImage
       }
+      onImageLoad?(true)
     } catch {
       return
     }

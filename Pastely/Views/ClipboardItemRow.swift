@@ -18,6 +18,10 @@ struct ClipboardItemCard: View {
 
   @State private var isHovered = false
   @State private var extractedColor: Color?
+  @State private var urlHasPreviewImage = false
+
+  @AppStorage(AppPreferenceKey.translucentCards)
+  private var translucentCards = true
 
   // Constants
   private let cornerRadius: CGFloat = 16
@@ -83,6 +87,7 @@ struct ClipboardItemCard: View {
       // MARK: Content Body
       ZStack {
         Color(nsColor: .controlBackgroundColor)
+          .opacity(isTranslucent ? 0.72 : 1)
 
         contentPreview
 
@@ -171,6 +176,25 @@ struct ClipboardItemCard: View {
   }
 
   // MARK: - Helpers
+
+  /// When enabled, cards pick up a little of what's behind them — the
+  /// desktop in ambient, the panel material in contained — except where
+  /// the content itself is the visual: colours, images, and link
+  /// previews that came back with artwork stay solid.
+  private var isTranslucent: Bool {
+    guard translucentCards else { return false }
+
+    if detectedColor != nil { return false }
+
+    switch item.contentType {
+    case .image, .color:
+      return false
+    case .url:
+      return !urlHasPreviewImage
+    default:
+      return true
+    }
+  }
 
   private var detectedColor: NSColor? {
     if let color = item.color {
@@ -331,7 +355,12 @@ struct ClipboardItemCard: View {
       case .url:
         // URL Preview with OpenGraph
         if let urlString = item.urlString, let url = URL(string: urlString) {
-          LinkPreviewView(url: url, fallbackIcon: "safari.fill")
+          LinkPreviewView(
+            url: url,
+            fallbackIcon: "safari.fill",
+            translucentChrome: isTranslucent,
+            onImageLoad: { urlHasPreviewImage = $0 }
+          )
         } else {
           VStack(spacing: 6) {
             Image(systemName: "link")

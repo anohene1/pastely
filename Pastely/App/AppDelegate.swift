@@ -18,6 +18,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     setupServices()
   }
 
+  /// Pastely lives in the menu bar, so closing the settings window —
+  /// the app's only window — must not take the app down with it.
+  func applicationShouldTerminateAfterLastWindowClosed(
+    _ sender: NSApplication
+  ) -> Bool {
+    false
+  }
+
   private func setupServices() {
     let modelContainer = PastelyApp.sharedModelContainer
     let context = modelContainer.mainContext

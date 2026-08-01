@@ -14,6 +14,8 @@ enum AppPreferenceKey {
   static let historyWindowPosition = "historyWindowPosition"
   static let historyWindowAnimation = "historyWindowAnimation"
   static let historyWindowStyle = "historyWindowStyle"
+  static let translucentCards = "translucentCards"
+  static let containedUsesGlass = "containedUsesGlass"
   static let historyShortcutKeyCode = "historyShortcutKeyCode"
   static let historyShortcutModifiers = "historyShortcutModifiers"
   static let historyShortcutKeyLabel = "historyShortcutKeyLabel"
@@ -30,6 +32,8 @@ enum AppPreferences {
       AppPreferenceKey.historyWindowPosition: HistoryWindowPosition.bottom.rawValue,
       AppPreferenceKey.historyWindowAnimation: HistoryWindowAnimation.scale.rawValue,
       AppPreferenceKey.historyWindowStyle: HistoryWindowStyle.floating.rawValue,
+      AppPreferenceKey.translucentCards: true,
+      AppPreferenceKey.containedUsesGlass: false,
       AppPreferenceKey.historyShortcutKeyCode: Int(
         KeyboardShortcut.defaultHistoryShortcut.keyCode
       ),

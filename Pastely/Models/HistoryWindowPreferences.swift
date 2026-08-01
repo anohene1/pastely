@@ -49,7 +49,7 @@ enum HistoryWindowStyle: String, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .floating: "Glass"
+        case .floating: "Contained"
         case .edgePanel: "Ambient"
         }
     }

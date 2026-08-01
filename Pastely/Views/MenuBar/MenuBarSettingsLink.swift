@@ -3,11 +3,17 @@
 //  Pastely
 //
 
+import AppKit
 import SwiftUI
 
 struct MenuBarSettingsLink: View {
+  @Environment(\.openWindow) private var openWindow
+
   var body: some View {
-    SettingsLink {
+    Button {
+      NSApp.activate(ignoringOtherApps: true)
+      openWindow(id: PastelyApp.settingsWindowID)
+    } label: {
       HStack(spacing: 8) {
         Text("Settings…")
 

@@ -72,6 +72,20 @@ struct SettingsView: View {
   private var historyWindowAnimation = HistoryWindowAnimation.scale.rawValue
   @AppStorage(AppPreferenceKey.historyWindowStyle)
   private var historyWindowStyle = HistoryWindowStyle.floating.rawValue
+  @AppStorage(AppPreferenceKey.translucentCards)
+  private var translucentCards = true
+  @AppStorage(AppPreferenceKey.containedUsesGlass)
+  private var containedUsesGlass = false
+
+  private var styleFooterText: String {
+    var text =
+      "Contained keeps the panel on its own surface. Ambient blends it into the desktop."
+    if #available(macOS 26.0, *), selectedWindowStyle == .floating {
+      text +=
+        " Clear Liquid Glass lets what's behind the panel show through; off keeps the standard material."
+    }
+    return text
+  }
 
   var body: some View {
     NavigationSplitView {
@@ -98,9 +112,15 @@ struct SettingsView: View {
       selectedSettingsPage
     }
     .navigationSplitViewStyle(.balanced)
-    .toolbar(removing: .sidebarToggle)
-    .background(SettingsWindowConfigurator())
-    .frame(width: 860, height: 640)
+    // Not a fixed size: that leaves the split view smaller than the
+    // window, so the sidebar floats inside with a margin and a corner
+    // radius of its own instead of meeting the window edge.
+    .frame(
+      minWidth: 860,
+      idealWidth: 860,
+      minHeight: 640,
+      idealHeight: 640
+    )
     .onAppear {
       dismissHistoryWindow()
     }
@@ -280,10 +300,15 @@ struct SettingsView: View {
             }
           }
         }
+        if #available(macOS 26.0, *),
+          selectedWindowStyle == .floating
+        {
+          Toggle("Clear Liquid Glass", isOn: $containedUsesGlass)
+        }
       } header: {
         Text("Style")
       } footer: {
-        Text("Glass uses a contained material. Ambient blends the panel into the desktop.")
+        Text(styleFooterText)
       }
 
       Section("Position") {
@@ -302,6 +327,16 @@ struct SettingsView: View {
             }
           }
         }
+      }
+
+      Section {
+        Toggle("Translucent cards", isOn: $translucentCards)
+      } header: {
+        Text("Cards")
+      } footer: {
+        Text(
+          "Lets cards pick up a little of what's behind them. Colours, images and link previews with artwork always stay solid."
+        )
       }
 
       Section("Motion") {

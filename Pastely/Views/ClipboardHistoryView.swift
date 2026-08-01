@@ -5,11 +5,13 @@
 //  Created by Isaac Anohene on 02/12/2025.
 //
 
+import AppKit
 import SwiftData
 import SwiftUI
 
 struct ClipboardHistoryView: View {
   @Environment(\.modelContext) private var modelContext
+  @Environment(\.openWindow) private var openWindow
   @Query(sort: \ClipboardItem.timestamp, order: .reverse) private var allItems: [ClipboardItem]
 
   @AppStorage(AppPreferenceKey.rememberHistorySearch)
@@ -253,6 +255,30 @@ struct ClipboardHistoryView: View {
     }
   }
 
+  /// Backdrop for the header controls. The blur field only reaches the
+  /// cards, so in ambient mode each control carries its own
+  /// behind-window blur and a stronger wash — otherwise they float
+  /// over the bare desktop and vanish on busy or light screens.
+  @ViewBuilder
+  private func controlBackdrop(
+    in shape: some Shape,
+    opacity: Double
+  ) -> some View {
+    if usesEdgePanelStyle {
+      ZStack {
+        VisualEffectView(
+          material: .hudWindow,
+          blendingMode: .behindWindow
+        )
+        .clipShape(shape)
+
+        shape.fill(.white.opacity(opacity + 0.07))
+      }
+    } else {
+      shape.fill(.white.opacity(opacity))
+    }
+  }
+
   private var searchField: some View {
     HStack(spacing: 8) {
       Image(systemName: "magnifyingglass")
@@ -273,19 +299,24 @@ struct ClipboardHistoryView: View {
     .padding(.horizontal, 12)
     .padding(.vertical, 8)
     .background(
-      RoundedRectangle(cornerRadius: 10)
-        .fill(.white.opacity(0.15))
+      controlBackdrop(
+        in: RoundedRectangle(cornerRadius: 10),
+        opacity: 0.15
+      )
     )
   }
 
   private var windowControls: some View {
     HStack(spacing: 16) {
-      SettingsLink {
+      Button {
+        NSApp.activate(ignoringOtherApps: true)
+        openWindow(id: PastelyApp.settingsWindowID)
+      } label: {
         Image(systemName: "gearshape.fill")
           .font(.system(size: 14, weight: .bold))
           .foregroundStyle(.white.opacity(0.8))
           .padding(8)
-          .background(Circle().fill(.white.opacity(0.1)))
+          .background(controlBackdrop(in: Circle(), opacity: 0.1))
       }
       .buttonStyle(.plain)
 
@@ -296,7 +327,7 @@ struct ClipboardHistoryView: View {
           .font(.system(size: 14, weight: .bold))
           .foregroundStyle(.white.opacity(0.8))
           .padding(8)
-          .background(Circle().fill(.white.opacity(0.1)))
+          .background(controlBackdrop(in: Circle(), opacity: 0.1))
       }
       .buttonStyle(.plain)
       .keyboardShortcut(.escape, modifiers: [])
