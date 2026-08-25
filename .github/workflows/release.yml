@@ -1,0 +1,102 @@
+name: Release
+
+# Tag pushes, not every push. Releasing on every commit to main would publish
+# a release the update notifier immediately offers to every user.
+on:
+  push:
+    tags:
+      - '[0-9]+.[0-9]+'
+      - '[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to build and release'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          ls /Applications | grep -i '^Xcode' || true
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i macos || true
+
+      - name: Resolve tag
+        id: tag
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Releasing $TAG"
+
+      # A tag that disagrees with MARKETING_VERSION produces a release the
+      # notifier compares wrongly, so fail here rather than ship it.
+      - name: Check version matches tag
+        run: |
+          VERSION=$(grep -m1 'MARKETING_VERSION = ' Pastely.xcodeproj/project.pbxproj \
+            | sed 's/.*= *//;s/;//')
+          echo "MARKETING_VERSION=$VERSION  tag=${{ steps.tag.outputs.tag }}"
+          if [ "$VERSION" != "${{ steps.tag.outputs.tag }}" ]; then
+            echo "::error::MARKETING_VERSION ($VERSION) does not match tag (${{ steps.tag.outputs.tag }})"
+            exit 1
+          fi
+
+      # Optional. Without these secrets the build is ad-hoc signed and every
+      # update makes users re-grant Accessibility. With them, the signature
+      # stays the identity users already trusted.
+      - name: Import signing certificate
+        id: signing
+        env:
+          CERT_P12: ${{ secrets.CERT_P12 }}
+          CERT_PASSWORD: ${{ secrets.CERT_PASSWORD }}
+        run: |
+          if [ -z "$CERT_P12" ]; then
+            echo "No CERT_P12 secret; falling back to ad-hoc signing."
+            exit 0
+          fi
+          KEYCHAIN="$RUNNER_TEMP/build.keychain"
+          security create-keychain -p actions "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p actions "$KEYCHAIN"
+          echo "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" \
+            -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k actions "$KEYCHAIN" >/dev/null
+          security list-keychain -d user -s "$KEYCHAIN" login.keychain
+          IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN" \
+            | sed -n 's/.*"\(.*\)".*/\1/p' | head -1)
+          echo "Using identity: $IDENTITY"
+          echo "identity=$IDENTITY" >> "$GITHUB_OUTPUT"
+
+      - name: Build DMG
+        env:
+          CI: 'true'
+          SIGN_IDENTITY: ${{ steps.signing.outputs.identity }}
+        run: ./scripts/dmg/build-dmg.sh "$RUNNER_TEMP/Pastely-${{ steps.tag.outputs.tag }}.dmg"
+
+      - name: Verify the app inside the image
+        run: |
+          hdiutil attach "$RUNNER_TEMP/Pastely-${{ steps.tag.outputs.tag }}.dmg" \
+            -nobrowse -noverify -noautoopen -mountpoint /tmp/pastelydmg
+          APP=/tmp/pastelydmg/Pastely.app
+          /usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$APP/Contents/Info.plist"
+          lipo -archs "$APP/Contents/MacOS/Pastely"
+          codesign -dv "$APP" 2>&1 | head -5
+          hdiutil detach /tmp/pastelydmg
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ steps.tag.outputs.tag }}" \
+            "$RUNNER_TEMP/Pastely-${{ steps.tag.outputs.tag }}.dmg" \
+            --title "${{ steps.tag.outputs.tag }}" \
+            --generate-notes

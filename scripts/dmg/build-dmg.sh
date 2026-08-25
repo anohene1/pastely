@@ -16,9 +16,23 @@ APP="$DERIVED/Build/Products/Release/Pastely.app"
 
 cd "$ROOT"
 
+# macOS keys the Accessibility grant to the code signature, so the identity has
+# to stay the same from one release to the next or every update silently
+# revokes Pastely's permission to paste. SIGN_IDENTITY keeps a build machine on
+# the same certificate this machine uses. Falling back to ad-hoc keeps CI
+# working without one, at the cost of that stability.
+SIGN_ARGS=()
+if [ -n "${SIGN_IDENTITY:-}" ]; then
+  SIGN_ARGS=(CODE_SIGN_IDENTITY="$SIGN_IDENTITY" CODE_SIGN_STYLE=Manual)
+elif [ -n "${CI:-}" ]; then
+  echo "==> No signing identity; ad-hoc signing (users will re-grant Accessibility)"
+  SIGN_ARGS=(CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=)
+fi
+
 echo "==> Building Release (universal)"
 xcodebuild -project Pastely.xcodeproj -scheme Pastely -configuration Release \
-  -derivedDataPath "$DERIVED" ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO build \
+  -derivedDataPath "$DERIVED" ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
+  ${SIGN_ARGS[@]+"${SIGN_ARGS[@]}"} build \
   >/dev/null
 
 VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$APP/Contents/Info.plist")
@@ -62,8 +76,10 @@ if [ -f "$MOUNT/.VolumeIcon.icns" ]; then
   SetFile -a C "$MOUNT" 2>/dev/null || echo "    (SetFile unavailable; skipping volume icon flag)"
 fi
 
+# Finder scripting needs a logged-in GUI session and automation permission,
+# neither of which a build machine has. An unstyled disk image still installs.
 echo "==> Applying Finder layout"
-osascript <<APPLESCRIPT
+if ! osascript <<APPLESCRIPT
 tell application "Finder"
   tell disk "$VOLNAME"
     open
@@ -85,6 +101,9 @@ tell application "Finder"
   end tell
 end tell
 APPLESCRIPT
+then
+  echo "    (Finder unavailable; shipping an unstyled disk image)"
+fi
 
 sync
 hdiutil detach "$MOUNT" >/dev/null || hdiutil detach "$MOUNT" -force >/dev/null
