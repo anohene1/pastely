@@ -133,11 +133,7 @@ class ClipboardHistoryWindow: NSPanel {
     case .scale:
       showWithScaleAnimation(at: finalFrame, generation: generation)
     case .slide:
-      showWithSlideAnimation(
-        at: finalFrame,
-        in: screenFrame,
-        generation: generation
-      )
+      showWithSlideAnimation(at: finalFrame, generation: generation)
     }
 
     // Start monitoring for events
@@ -193,26 +189,39 @@ class ClipboardHistoryWindow: NSPanel {
 
   private func showWithSlideAnimation(
     at finalFrame: NSRect,
-    in screenFrame: NSRect,
     generation: Int
   ) {
-    let startFrame = offscreenFrame(
-      from: finalFrame,
-      toward: activePosition,
-      in: screenFrame
-    )
+    self.setFrame(finalFrame, display: false, animate: false)
 
-    self.setFrame(startFrame, display: false, animate: false)
+    guard let contentView = self.contentView, let layer = contentView.layer else {
+      self.alphaValue = 1.0
+      orderPanelFront()
+      completeShowing(generation: generation)
+      return
+    }
+
+    let offset = slideOffset(for: activePosition, in: finalFrame)
+    let startTransform = CATransform3DMakeTranslation(offset.x, offset.y, 0)
+    layer.transform = startTransform
     orderPanelFront()
+
+    let slide = SlideTiming.animation(duration: SlideTiming.show)
+    slide.fromValue = NSValue(caTransform3D: startTransform)
+    slide.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+
+    layer.add(slide, forKey: "slideIn")
+    layer.transform = CATransform3DIdentity
 
     NSAnimationContext.runAnimationGroup(
       { context in
-        context.duration = 0.18
+        context.duration = SlideTiming.show
         context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        self.animator().setFrame(finalFrame, display: true)
         self.animator().alphaValue = 1.0
       },
       completionHandler: { [weak self] in
+        // The shadow is cast from the content silhouette, which was clipped
+        // away for most of the slide. Recompute it now that the panel is whole.
+        self?.invalidateShadow()
         self?.completeShowing(generation: generation)
       })
   }
@@ -299,21 +308,31 @@ class ClipboardHistoryWindow: NSPanel {
     generation: Int,
     completion: (() -> Void)?
   ) {
-    let screenFrame = self.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? self.frame
-    let targetFrame = offscreenFrame(
-      from: restingFrame ?? self.frame,
-      toward: activePosition,
-      in: screenFrame
-    )
+    guard let contentView = self.contentView, let layer = contentView.layer else {
+      finishHiding(generation: generation, completion: completion)
+      return
+    }
+
+    let offset = slideOffset(for: activePosition, in: restingFrame ?? frame)
+    let endTransform = CATransform3DMakeTranslation(offset.x, offset.y, 0)
+
+    let slide = SlideTiming.animation(duration: SlideTiming.hide)
+    slide.fromValue = NSValue(caTransform3D: CATransform3DIdentity)
+    slide.toValue = NSValue(caTransform3D: endTransform)
+
+    layer.add(slide, forKey: "slideOut")
+    layer.transform = endTransform
 
     NSAnimationContext.runAnimationGroup(
       { context in
-        context.duration = 0.15
+        context.duration = SlideTiming.hide
         context.timingFunction = CAMediaTimingFunction(name: .easeIn)
-        self.animator().setFrame(targetFrame, display: true)
         self.animator().alphaValue = 0.0
       },
       completionHandler: {
+        guard self.transitionGeneration == generation else { return }
+        layer.removeAllAnimations()
+        layer.transform = CATransform3DIdentity
         self.finishHiding(
           generation: generation,
           completion: completion
@@ -516,25 +535,56 @@ class ClipboardHistoryWindow: NSPanel {
     }
   }
 
-  private func offscreenFrame(
-    from frame: NSRect,
-    toward position: HistoryWindowPosition,
-    in screenFrame: NSRect
-  ) -> NSRect {
-    var offscreenFrame = frame
+  /// Notification Center's timing is private - Apple has never published the
+  /// curve - so this matches it through Apple's own spring model instead:
+  /// `perceptualDuration` and `bounce`, the same parameterisation behind
+  /// SwiftUI's system springs. A bounce of zero is critically damped, which
+  /// decelerates into place and stops rather than overshooting; Notification
+  /// Center never visibly overshoots. Dismissal is quicker than presentation,
+  /// which is the asymmetry most Apple panels use.
+  ///
+  /// Raise `bounce` towards 0.15 for a little life at the end of the travel.
+  private enum SlideTiming {
+    static let show: CFTimeInterval = 0.30
+    static let hide: CFTimeInterval = 0.25
+    static let bounce: CGFloat = 0
 
+    static func animation(duration: CFTimeInterval) -> CASpringAnimation {
+      let animation = CASpringAnimation(
+        perceptualDuration: duration,
+        bounce: bounce
+      )
+      animation.keyPath = "transform"
+      animation.duration = animation.settlingDuration
+      animation.fillMode = .forwards
+      animation.isRemovedOnCompletion = false
+      return animation
+    }
+  }
+
+  /// How far the content sits outside the window's own bounds at the start of
+  /// a slide in, or the end of a slide out.
+  ///
+  /// The panel used to travel by moving the window past the edge of the target
+  /// screen. With a second display attached, that destination is not empty
+  /// space - it is the other screen - so the panel was visibly sliding across
+  /// the seam between them. Translating the content inside a stationary window
+  /// keeps every pixel of the animation on the screen being summoned to, since
+  /// a window never renders outside its own frame.
+  private func slideOffset(
+    for position: HistoryWindowPosition,
+    in frame: NSRect
+  ) -> CGPoint {
     switch position {
     case .bottom:
-      offscreenFrame.origin.y = screenFrame.minY - frame.height
+      return CGPoint(x: 0, y: -frame.height)
     case .top:
-      offscreenFrame.origin.y = screenFrame.maxY
+      return CGPoint(x: 0, y: frame.height)
     case .left:
-      offscreenFrame.origin.x = screenFrame.minX - frame.width
+      return CGPoint(x: -frame.width, y: 0)
     case .right:
-      offscreenFrame.origin.x = screenFrame.maxX
+      return CGPoint(x: frame.width, y: 0)
     }
-
-    return offscreenFrame
   }
 
   private func startEventMonitoring() {
