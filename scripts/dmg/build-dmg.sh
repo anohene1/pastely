@@ -30,10 +30,19 @@ elif [ -n "${CI:-}" ]; then
 fi
 
 echo "==> Building Release (universal)"
-xcodebuild -project Pastely.xcodeproj -scheme Pastely -configuration Release \
-  -derivedDataPath "$DERIVED" ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
-  ${SIGN_ARGS[@]+"${SIGN_ARGS[@]}"} build \
-  >/dev/null
+XCODE_ARGS=(
+  -project Pastely.xcodeproj -scheme Pastely -configuration Release
+  -derivedDataPath "$DERIVED" ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO
+  ${SIGN_ARGS[@]+"${SIGN_ARGS[@]}"} build
+)
+
+# Compiler diagnostics go to stdout, so swallowing it locally is fine but on a
+# build machine it leaves nothing but "BUILD FAILED" to work from.
+if [ -n "${CI:-}" ]; then
+  xcodebuild "${XCODE_ARGS[@]}"
+else
+  xcodebuild "${XCODE_ARGS[@]}" >/dev/null
+fi
 
 VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$APP/Contents/Info.plist")
 VOLNAME="Pastely $VERSION"

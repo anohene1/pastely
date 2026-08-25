@@ -18,15 +18,29 @@ permissions:
 
 jobs:
   release:
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
 
-      - name: Show toolchain
+      # The project sets SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor, which only
+      # exists from Swift 6.2 / Xcode 26. An older toolchain ignores it, the
+      # implicit isolation the code relies on disappears, and every file that
+      # touches AppKit fails to compile.
+      - name: Select newest Xcode
         run: |
-          ls /Applications | grep -i '^Xcode' || true
+          ls -d /Applications/Xcode*.app 2>/dev/null || true
+          NEWEST=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$NEWEST" ]; then
+            echo "Selecting $NEWEST"
+            sudo xcode-select -s "$NEWEST"
+          fi
           xcodebuild -version
-          xcodebuild -showsdks | grep -i macos || true
+          MAJOR=$(xcodebuild -version | sed -n '1s/Xcode \([0-9]*\).*/\1/p')
+          echo "Xcode major version: $MAJOR"
+          if [ "${MAJOR:-0}" -lt 26 ]; then
+            echo "::error::Pastely needs Xcode 26 or newer (SWIFT_DEFAULT_ACTOR_ISOLATION). Runner has Xcode $MAJOR."
+            exit 1
+          fi
 
       - name: Resolve tag
         id: tag
