@@ -29,6 +29,8 @@ class ClipboardHistoryWindow: NSPanel {
   private var activeAnimation = HistoryWindowAnimation.scale
   private var activeStyle = HistoryWindowStyle.floating
   private var restoresPreviousAppAfterHiding = true
+  private var activeSpaceObserver: NSObjectProtocol?
+  private var activeSpaceDidChangeWhileShowing = false
   private var transitionGeneration = 0
   private(set) var presentationState = HistoryWindowPresentationState.hidden
 
@@ -49,7 +51,7 @@ class ClipboardHistoryWindow: NSPanel {
     // Panel configuration - becomes key without making previous window lose visual focus
     self.isOpaque = false
     self.backgroundColor = .clear
-    self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+    self.applySpaceCollectionBehavior()
     self.isMovableByWindowBackground = false
     self.hasShadow = true
     self.animationBehavior = .none
@@ -67,6 +69,8 @@ class ClipboardHistoryWindow: NSPanel {
 
     // Keep window hidden initially
     self.orderOut(nil)
+
+    observeActiveSpaceChanges()
   }
 
   override var canBecomeKey: Bool {
@@ -91,18 +95,21 @@ class ClipboardHistoryWindow: NSPanel {
     let generation = transitionGeneration
     resetVisualTransition()
     presentationState = .showing
+    activeSpaceDidChangeWhileShowing = false
+
+    // While the panel is ordered out, `isOnActiveSpace` still reports the Space
+    // it is associated with, so a stale association is visible here - before
+    // the user has been shown anything. Rebuild it now rather than letting the
+    // panel surface on the wrong desktop and correcting afterwards.
+    applySpaceCollectionBehavior()
+    if !isOnActiveSpace {
+      detachFromCurrentSpace()
+    }
 
     // Save the currently active application before we show our window
     previousApp = NSWorkspace.shared.frontmostApplication
 
-    // Get the screen where the mouse cursor is located
-    let mouseLocation = NSEvent.mouseLocation
-    let currentScreen =
-      NSScreen.screens.first { screen in
-        screen.frame.contains(mouseLocation)
-      } ?? NSScreen.main
-
-    guard let currentScreen else {
+    guard let currentScreen = screenForPresentation() else {
       presentationState = .hidden
       return
     }
@@ -327,7 +334,13 @@ class ClipboardHistoryWindow: NSPanel {
       self.setFrame(restingFrame, display: false, animate: false)
     }
 
-    if restoresPreviousAppAfterHiding, let previousApp {
+    // Reactivating the previous app pulls the user to whichever Space that
+    // app lives on. That is the right thing when they never left, and a
+    // teleport back to where they started when they did.
+    if restoresPreviousAppAfterHiding,
+      !activeSpaceDidChangeWhileShowing,
+      let previousApp
+    {
       previousApp.activate(options: [])
     }
 
@@ -356,6 +369,7 @@ class ClipboardHistoryWindow: NSPanel {
     guard transitionGeneration == generation else { return }
     presentationState = .visible
     alphaValue = 1
+
   }
 
   private func resetVisualTransition() {
@@ -364,8 +378,97 @@ class ClipboardHistoryWindow: NSPanel {
   }
 
   private func orderPanelFront() {
+    // `orderFrontRegardless()` has already placed the panel on the active
+    // Space. Following it with `makeKeyAndOrderFront(_:)` orders the panel a
+    // second time through the regular path, which for an inactive accessory
+    // app can re-resolve the target Space to whichever one the app last held a
+    // window on. `makeKey()` takes focus without ordering again.
     orderFrontRegardless()
-    makeKeyAndOrderFront(nil)
+    makeKey()
+    recoverIfPanelMissedActiveSpace()
+  }
+
+  /// The failure this guards against is invisible from inside the app: the
+  /// panel is ordered in and `isVisible` is true, it is just sitting on a Space
+  /// the user is not looking at. `isOnActiveSpace` is the one public signal
+  /// that distinguishes the two, so check it and try to undo it before the user
+  /// ever sees the missing panel.
+  private func recoverIfPanelMissedActiveSpace() {
+    guard !isOnActiveSpace else { return }
+
+    detachFromCurrentSpace()
+    orderFrontRegardless()
+    makeKey()
+
+    guard !isOnActiveSpace else { return }
+
+    // `.canJoinAllSpaces` is not being honored for this window any more. Ask
+    // for the weaker guarantee instead of insisting on the one being ignored.
+    orderOut(nil)
+    collectionBehavior = Self.fallbackSpaceBehavior
+    orderFrontRegardless()
+    makeKey()
+  }
+
+
+  /// Ordering the panel out drops the window server's record of which Space it
+  /// belongs to, so the next order-in has to resolve against the Space the user
+  /// is actually on. Re-assigning `collectionBehavior` on a window that is
+  /// already on screen does not do this: the value is unchanged from AppKit's
+  /// point of view, so nothing is pushed down to the window server.
+  private func detachFromCurrentSpace() {
+    orderOut(nil)
+    collectionBehavior = []
+    collectionBehavior = Self.spaceBehavior
+  }
+
+
+  /// `.stationary` means "stays visible and stationary, like the desktop
+  /// window" - it anchors the panel to the desktop it was ordered onto, which
+  /// is the exact opposite of following the user between Spaces. It was
+  /// outvoting `.canJoinAllSpaces`, so it is gone.
+  private static let spaceBehavior: NSWindow.CollectionBehavior = [
+    .canJoinAllSpaces, .fullScreenAuxiliary,
+  ]
+
+  /// Last resort. `.moveToActiveSpace` is a weaker promise than
+  /// `.canJoinAllSpaces` - the panel lives on one Space and is dragged to the
+  /// active one - but it is a promise the window server has to act on rather
+  /// than a standing property it can drift out of sync with.
+  private static let fallbackSpaceBehavior: NSWindow.CollectionBehavior = [
+    .moveToActiveSpace, .fullScreenAuxiliary,
+  ]
+
+  private func applySpaceCollectionBehavior() {
+    collectionBehavior = Self.spaceBehavior
+  }
+
+  /// `NSScreen.main` is the screen holding the key window, which for a menu bar
+  /// app that owns no active window can point at a display the user left long
+  /// ago. Prefer the screen under the cursor, and never fall through to nothing.
+  private func screenForPresentation() -> NSScreen? {
+    let mouseLocation = NSEvent.mouseLocation
+    return NSScreen.screens.first { screen in
+      screen.frame.contains(mouseLocation)
+    } ?? NSScreen.main ?? NSScreen.screens.first
+  }
+
+  private func observeActiveSpaceChanges() {
+    activeSpaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.activeSpaceDidChangeNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      guard let self else { return }
+      // Matched as case patterns rather than compared with `==`: the
+      // `Equatable` conformance is main actor-isolated and this closure is not.
+      switch self.presentationState {
+      case .showing, .visible:
+        self.activeSpaceDidChangeWhileShowing = true
+      case .hidden, .hiding:
+        break
+      }
+    }
   }
 
   private func windowFrame(
@@ -476,5 +579,8 @@ class ClipboardHistoryWindow: NSPanel {
 
   deinit {
     stopEventMonitoring()
+    if let activeSpaceObserver {
+      NSWorkspace.shared.notificationCenter.removeObserver(activeSpaceObserver)
+    }
   }
 }
