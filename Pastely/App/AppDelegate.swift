@@ -44,5 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       ClipboardHistoryWindowManager.shared.toggleWindow()
     }
     KeyboardShortcutManager.shared.registerHotKey()
+
+    UpdaterService.shared.start()
   }
 }
