@@ -19,6 +19,13 @@ struct LinkPreviewView: View {
   /// switch itself opaque under a real image.
   var onImageLoad: ((Bool) -> Void)? = nil
 
+  /// The owning card is hovered or keyboard selected, which is what lets
+  /// a long URL scroll itself into view.
+  var isActive: Bool = false
+
+  @AppStorage(AppPreferenceKey.showFullLinkURL)
+  private var showFullLinkURL = false
+
   @State private var image: NSImage?
   @State private var title: String?
   @State private var isLoading = true
@@ -82,10 +89,12 @@ struct LinkPreviewView: View {
         .lineLimit(2)
         .multilineTextAlignment(.leading)
 
-      Text(url.host ?? url.absoluteString)
-        .font(.system(size: 10))
-        .foregroundStyle(.secondary)
-        .lineLimit(1)
+      MarqueeText(
+        text: locationText,
+        font: .system(size: 10),
+        isActive: isActive
+      )
+      .foregroundStyle(.secondary)
     }
     .padding(10)
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -94,6 +103,15 @@ struct LinkPreviewView: View {
         ? Color.clear
         : Color(nsColor: .controlBackgroundColor)
     )
+  }
+
+  /// The line under the title: the host alone by default, or the whole
+  /// URL when the user has asked to see the path.
+  private var locationText: String {
+    guard showFullLinkURL else {
+      return url.host ?? url.absoluteString
+    }
+    return url.absoluteString
   }
 
   private var fallbackTitle: String {

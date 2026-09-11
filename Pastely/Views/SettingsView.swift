@@ -76,6 +76,10 @@ struct SettingsView: View {
   private var translucentCards = true
   @AppStorage(AppPreferenceKey.containedUsesGlass)
   private var containedUsesGlass = false
+  @AppStorage(AppPreferenceKey.showFullLinkURL)
+  private var showFullLinkURL = false
+  @AppStorage(AppPreferenceKey.excludePasswords)
+  private var excludePasswords = true
 
   private var styleFooterText: String {
     var text =
@@ -267,6 +271,16 @@ struct SettingsView: View {
         Text("Disabled options reset each time the history panel opens.")
       }
 
+      Section {
+        Toggle("Skip passwords", isOn: $excludePasswords)
+      } header: {
+        Text("Privacy")
+      } footer: {
+        Text(
+          "Keeps password-looking text out of history: no whitespace, mixed case, digits and a symbol. Turn this off to capture everything you copy, passwords included."
+        )
+      }
+
       Section("Storage") {
         LabeledContent("Items", value: "\(allItems.count)")
         LabeledContent("Storage used", value: calculateStorageSize())
@@ -331,11 +345,19 @@ struct SettingsView: View {
 
       Section {
         Toggle("Translucent cards", isOn: $translucentCards)
+        Toggle("Show full link URLs", isOn: $showFullLinkURL)
       } header: {
         Text("Cards")
       } footer: {
         Text(
-          "Lets cards pick up a little of what's behind them. Colours, images and link previews with artwork always stay solid."
+          """
+          Translucent cards pick up a little of what's behind them. Colours, \
+          images and link previews with artwork always stay solid.
+
+          Full link URLs show the whole address including its path, instead \
+          of just the domain. Ones too long to fit fade out at the edge and \
+          scroll while the card is hovered or selected.
+          """
         )
       }
 

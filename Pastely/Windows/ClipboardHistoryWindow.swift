@@ -6,6 +6,7 @@
 //
 
 import AppKit
+import OSLog
 import SwiftUI
 
 // Notification for window events
@@ -32,6 +33,13 @@ class ClipboardHistoryWindow: NSPanel {
   private var activeSpaceObserver: NSObjectProtocol?
   private var activeSpaceDidChangeWhileShowing = false
   private var transitionGeneration = 0
+
+  /// Callers waiting on the hide that is currently running. Held here
+  /// rather than threaded through each animation so that a second hide
+  /// arriving mid-transition rides along with the first instead of having
+  /// its completion dropped on the floor — which used to leave the
+  /// clipboard monitor paused for the rest of the session.
+  private var pendingHideCompletions: [() -> Void] = []
   private(set) var presentationState = HistoryWindowPresentationState.hidden
 
   var shouldHideOnToggle: Bool {
@@ -91,6 +99,7 @@ class ClipboardHistoryWindow: NSPanel {
   }
 
   func show() {
+    discardHideCompletions()
     transitionGeneration += 1
     let generation = transitionGeneration
     resetVisualTransition()
@@ -241,6 +250,13 @@ class ClipboardHistoryWindow: NSPanel {
       completion?()
       return
     }
+
+    if let completion {
+      pendingHideCompletions.append(completion)
+    }
+
+    // A hide is already under way. This caller now rides along with it
+    // and will be called when it lands.
     guard presentationState != .hiding else { return }
 
     transitionGeneration += 1
@@ -252,24 +268,34 @@ class ClipboardHistoryWindow: NSPanel {
 
     switch activeAnimation {
     case .scale:
-      hideWithScaleAnimation(
-        generation: generation,
-        completion: completion
-      )
+      hideWithScaleAnimation(generation: generation)
     case .slide:
-      hideWithSlideAnimation(
-        generation: generation,
-        completion: completion
-      )
+      hideWithSlideAnimation(generation: generation)
     }
   }
 
-  private func hideWithScaleAnimation(
-    generation: Int,
-    completion: (() -> Void)?
-  ) {
+  /// Run everyone waiting on the hide that just landed.
+  private func drainHideCompletions() {
+    let completions = pendingHideCompletions
+    pendingHideCompletions = []
+    completions.forEach { $0() }
+  }
+
+  /// The hide these were waiting on never landed — a show, or a system
+  /// reset, took over. Running them now would fire a paste keystroke at
+  /// whatever happens to be frontmost, so they are dropped instead; the
+  /// clipboard monitor's own watchdog is what unpauses it.
+  private func discardHideCompletions() {
+    guard !pendingHideCompletions.isEmpty else { return }
+    pendingHideCompletions = []
+    AppLogger.lifecycle.debug(
+      "Hide transition was superseded; dropped its pending completion."
+    )
+  }
+
+  private func hideWithScaleAnimation(generation: Int) {
     guard let contentView = self.contentView, let layer = contentView.layer else {
-      finishHiding(generation: generation, completion: completion)
+      finishHiding(generation: generation)
       return
     }
 
@@ -297,19 +323,13 @@ class ClipboardHistoryWindow: NSPanel {
         guard self.transitionGeneration == generation else { return }
         layer.removeAllAnimations()
         layer.transform = CATransform3DIdentity
-        self.finishHiding(
-          generation: generation,
-          completion: completion
-        )
+        self.finishHiding(generation: generation)
       })
   }
 
-  private func hideWithSlideAnimation(
-    generation: Int,
-    completion: (() -> Void)?
-  ) {
+  private func hideWithSlideAnimation(generation: Int) {
     guard let contentView = self.contentView, let layer = contentView.layer else {
-      finishHiding(generation: generation, completion: completion)
+      finishHiding(generation: generation)
       return
     }
 
@@ -333,17 +353,11 @@ class ClipboardHistoryWindow: NSPanel {
         guard self.transitionGeneration == generation else { return }
         layer.removeAllAnimations()
         layer.transform = CATransform3DIdentity
-        self.finishHiding(
-          generation: generation,
-          completion: completion
-        )
+        self.finishHiding(generation: generation)
       })
   }
 
-  private func finishHiding(
-    generation: Int,
-    completion: (() -> Void)?
-  ) {
+  private func finishHiding(generation: Int) {
     guard transitionGeneration == generation else { return }
 
     self.orderOut(nil)
@@ -363,10 +377,11 @@ class ClipboardHistoryWindow: NSPanel {
       previousApp.activate(options: [])
     }
 
-    if let completion {
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-        completion()
-      }
+    guard !pendingHideCompletions.isEmpty else { return }
+
+    // Let the reactivated app settle before the paste keystroke lands.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+      self?.drainHideCompletions()
     }
   }
 
@@ -377,6 +392,7 @@ class ClipboardHistoryWindow: NSPanel {
   }
 
   func resetAfterSystemEvent() {
+    discardHideCompletions()
     transitionGeneration += 1
     stopEventMonitoring()
     resetVisualTransition()

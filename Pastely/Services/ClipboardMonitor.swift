@@ -18,16 +18,48 @@ class ClipboardMonitor {
   private var lastChangeCount: Int
   private let pasteboard = NSPasteboard.general
   private let modelContext: ModelContext
-  private let pollingInterval: TimeInterval = 0.5
+  private let defaults: UserDefaults
+  private let pollingInterval: TimeInterval = 0.2
 
-  // Settings
-  private let excludePasswords = true
+  /// What a single look at the pasteboard produced.
+  private enum CaptureOutcome {
+    /// An item was written to history.
+    case saved
+    /// Real content was there and we deliberately passed on it.
+    case skipped
+    /// Nothing usable was on the pasteboard — possibly because the app
+    /// that owns this change hasn't finished writing it yet.
+    case empty
+  }
+
+  /// A change count we saw with an empty pasteboard and haven't given up
+  /// on yet. `clearContents()` bumps the change count on its own, so an
+  /// app that clears and then writes leaves a window in which the
+  /// pasteboard is empty but already "changed". Committing the count
+  /// there would lose the copy for good, so instead we hold it and look
+  /// again on the next few ticks.
+  private var pendingChangeCount: Int?
+  private var pendingAttempts = 0
+  private let maxPendingAttempts = 6
 
   // Pause flag to prevent capturing our own paste operations
   private var isPaused: Bool = false
 
-  init(modelContext: ModelContext) {
+  /// Pausing is always meant to be brief. If whoever paused us never
+  /// resumes — a dropped completion somewhere in the window transition —
+  /// the monitor would silently stop recording for the rest of the
+  /// session, so every pause carries its own deadline.
+  private var pauseWatchdog: DispatchWorkItem?
+  private let maxPauseDuration: TimeInterval = 3
+
+  /// Whether password-looking text is kept out of history.
+  private var excludePasswords: Bool {
+    defaults.bool(forKey: AppPreferenceKey.excludePasswords)
+  }
+
+  init(modelContext: ModelContext, defaults: UserDefaults = .standard) {
     self.modelContext = modelContext
+    self.defaults = defaults
     self.lastChangeCount = pasteboard.changeCount
     ClipboardMonitor.shared = self
   }
@@ -35,12 +67,30 @@ class ClipboardMonitor {
   /// Temporarily pause monitoring (e.g., when pasting from history)
   func pauseMonitoring() {
     isPaused = true
+
+    pauseWatchdog?.cancel()
+    let watchdog = DispatchWorkItem { [weak self] in
+      guard let self, self.isPaused else { return }
+      AppLogger.clipboard.error(
+        "Monitoring was still paused after \(self.maxPauseDuration, privacy: .public)s; resuming."
+      )
+      self.resumeMonitoring()
+    }
+    pauseWatchdog = watchdog
+    DispatchQueue.main.asyncAfter(
+      deadline: .now() + maxPauseDuration,
+      execute: watchdog
+    )
   }
 
   /// Resume monitoring after paste operation
   func resumeMonitoring() {
+    pauseWatchdog?.cancel()
+    pauseWatchdog = nil
+
     // Update lastChangeCount to current so we don't capture what was just pasted
     lastChangeCount = pasteboard.changeCount
+    clearPending()
     isPaused = false
   }
 
@@ -86,13 +136,62 @@ class ClipboardMonitor {
       return
     }
 
-    lastChangeCount = currentChangeCount
+    // A change count we're already retrying stays uncommitted until it
+    // either yields something or runs out of attempts. Anything newer
+    // supersedes it.
+    if let pending = pendingChangeCount, pending != currentChangeCount {
+      commit(pending)
+    }
 
     // Get the source application
     let sourceApp = getSourceApplication()
 
     // Extract clipboard content
-    extractClipboardContent(changeCount: currentChangeCount, sourceApp: sourceApp)
+    let outcome = extractClipboardContent(
+      changeCount: currentChangeCount,
+      sourceApp: sourceApp
+    )
+
+    switch outcome {
+    case .saved, .skipped:
+      commit(currentChangeCount)
+    case .empty:
+      awaitContent(for: currentChangeCount)
+    }
+  }
+
+  /// Accept a change count as handled and stop looking at it.
+  private func commit(_ changeCount: Int) {
+    lastChangeCount = changeCount
+    clearPending()
+  }
+
+  private func clearPending() {
+    pendingChangeCount = nil
+    pendingAttempts = 0
+  }
+
+  /// Hold an empty change count open for a few more ticks in case the
+  /// owning app is still writing, then give up so genuinely unsupported
+  /// content doesn't get re-read forever.
+  private func awaitContent(for changeCount: Int) {
+    if pendingChangeCount == changeCount {
+      pendingAttempts += 1
+    } else {
+      pendingChangeCount = changeCount
+      pendingAttempts = 1
+    }
+
+    guard pendingAttempts >= maxPendingAttempts else { return }
+
+    AppLogger.clipboard.debug(
+      """
+      Gave up on change \(changeCount, privacy: .public) after \
+      \(self.pendingAttempts, privacy: .public) attempts; types: \
+      \(self.pasteboard.types?.map(\.rawValue).joined(separator: ",") ?? "none", privacy: .public)
+      """
+    )
+    commit(changeCount)
   }
 
   private func getSourceApplication() -> (name: String, bundleID: String?) {
@@ -104,9 +203,10 @@ class ClipboardMonitor {
     return ("Unknown", nil)
   }
 
+  @discardableResult
   private func extractClipboardContent(
     changeCount: Int, sourceApp: (name: String, bundleID: String?)
-  ) {
+  ) -> CaptureOutcome {
     // Determine content type priority
     // Check for files first
     if let fileURLs = pasteboard.readObjects(
@@ -123,7 +223,7 @@ class ClipboardMonitor {
             sourceApp: sourceApp,
             imageData: image.pngData() ?? imageData
           )
-          return
+          return .saved
         }
       }
 
@@ -134,7 +234,7 @@ class ClipboardMonitor {
         sourceApp: sourceApp,
         fileURLs: fileURLs.map { $0.path }
       )
-      return
+      return .saved
     }
 
     // Check for images
@@ -145,7 +245,7 @@ class ClipboardMonitor {
         sourceApp: sourceApp,
         imageData: imageData
       )
-      return
+      return .saved
     }
 
     // Check for PDF
@@ -156,7 +256,7 @@ class ClipboardMonitor {
         sourceApp: sourceApp,
         pdfData: pdfData
       )
-      return
+      return .saved
     }
 
     // Check for URLs
@@ -168,7 +268,7 @@ class ClipboardMonitor {
         textContent: urlString,
         urlString: urlString
       )
-      return
+      return .saved
     }
 
     // Check for color
@@ -183,7 +283,7 @@ class ClipboardMonitor {
           textContent: color.hexString,
           colorData: colorData
         )
-        return
+        return .saved
       }
     }
 
@@ -197,7 +297,7 @@ class ClipboardMonitor {
         textContent: plainText,
         htmlContent: htmlString
       )
-      return
+      return .saved
     }
 
     // Check for RTF
@@ -210,21 +310,17 @@ class ClipboardMonitor {
         textContent: plainText,
         rtfData: rtfData
       )
-      return
+      return .saved
     }
 
     // Check for plain text
     if let text = pasteboard.string(forType: .string), !text.isEmpty {
-      // Skip if it looks like a password (optional)
-      if excludePasswords && looksLikePassword(text) {
-        return
-      }
-
-      // Check if the text is a valid URL
+      // Links are checked first: a URL can easily look like a password to
+      // the heuristic below, and losing copied links to it is worse than
+      // anything the filter buys.
       let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
-      let isURL = isValidURL(trimmedText)
 
-      if isURL {
+      if isValidURL(trimmedText) {
         saveClipboardItem(
           contentType: .url,
           changeCount: changeCount,
@@ -232,7 +328,15 @@ class ClipboardMonitor {
           textContent: trimmedText,
           urlString: trimmedText
         )
-        return
+        return .saved
+      }
+
+      // Skip if it looks like a password (optional)
+      if excludePasswords && looksLikePassword(trimmedText) {
+        AppLogger.clipboard.debug(
+          "Skipped password-shaped text from \(sourceApp.name, privacy: .public)."
+        )
+        return .skipped
       }
 
       saveClipboardItem(
@@ -241,11 +345,13 @@ class ClipboardMonitor {
         sourceApp: sourceApp,
         textContent: text
       )
-      return
+      return .saved
     }
 
-    // Ignore unsupported clipboard representations instead of filling the
-    // history with entries that cannot be restored.
+    // Nothing usable. Either the owning app is mid-write, or this is a
+    // representation we can't restore — the caller decides which by
+    // looking again on the next few ticks.
+    return .empty
   }
 
   private func getImageData() -> Data? {
@@ -334,17 +440,27 @@ class ClipboardMonitor {
     return !host.isEmpty && host.contains(".")
   }
 
+  /// A deliberately narrow guess at "this is a password".
+  ///
+  /// The cost of a false positive is a copy that vanishes with no trace,
+  /// so the bar is high: password length, no whitespace anywhere, mixed
+  /// case, a digit *and* a symbol. Ordinary camel-cased text with numbers
+  /// in it — `iPhone15Pro`, `orderId42X`, a commit SHA — is kept.
   private func looksLikePassword(_ text: String) -> Bool {
-    // Simple heuristic: if text is short, has no spaces, and contains mixed case + numbers/symbols
     let length = text.count
-    guard length >= 8 && length <= 128 else { return false }
+    guard length >= 8 && length <= 64 else { return false }
 
-    let hasNoSpaces = !text.contains(" ")
+    let hasWhitespace =
+      text.rangeOfCharacter(from: .whitespacesAndNewlines) != nil
+    guard !hasWhitespace else { return false }
+
     let hasUpperCase = text.rangeOfCharacter(from: .uppercaseLetters) != nil
     let hasLowerCase = text.rangeOfCharacter(from: .lowercaseLetters) != nil
     let hasDigits = text.rangeOfCharacter(from: .decimalDigits) != nil
+    let hasSymbol =
+      text.rangeOfCharacter(from: CharacterSet.alphanumerics.inverted) != nil
 
-    return hasNoSpaces && hasUpperCase && hasLowerCase && hasDigits
+    return hasUpperCase && hasLowerCase && hasDigits && hasSymbol
   }
 
   deinit {

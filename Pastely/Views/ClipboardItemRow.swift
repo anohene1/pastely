@@ -375,32 +375,8 @@ struct ClipboardItemCard: View {
         }
 
       case .fileURL:
-        if let fileURLs = item.fileURLs, !fileURLs.isEmpty, let first = fileURLs.first {
-          let url = URL(fileURLWithPath: first)
-          let fileIcon = NSWorkspace.shared.icon(forFile: first)
-
-          VStack(spacing: 8) {
-            Image(nsImage: fileIcon)
-              .resizable()
-              .aspectRatio(contentMode: .fit)
-              .frame(width: 80, height: 80)
-
-            VStack(spacing: 2) {
-              Text(url.lastPathComponent)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.primary)
-                .lineLimit(2)
-                .multilineTextAlignment(.center)
-
-              if let fileSize = getFileSize(for: first) {
-                Text(fileSize)
-                  .font(.system(size: 9))
-                  .foregroundStyle(.secondary)
-              }
-            }
-          }
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .padding(12)  // Added padding back
+        if let fileURLs = item.fileURLs, !fileURLs.isEmpty {
+          FileStackPreview(paths: fileURLs)
         }
 
       case .url:
@@ -410,7 +386,8 @@ struct ClipboardItemCard: View {
             url: url,
             fallbackIcon: "safari.fill",
             translucentChrome: isTranslucent,
-            onImageLoad: { urlHasPreviewImage = $0 }
+            onImageLoad: { urlHasPreviewImage = $0 },
+            isActive: isHovered || isSelected
           )
         } else {
           VStack(spacing: 6) {
@@ -440,16 +417,6 @@ struct ClipboardItemCard: View {
         .padding(12)  // Added padding back
       }
     }
-  }
-
-  // Helper to get file size
-  private func getFileSize(for path: String) -> String? {
-    guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
-      let fileSize = attributes[.size] as? Int64
-    else {
-      return nil
-    }
-    return ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file)
   }
 
   // Helper to determine if a color is light or dark for contrast text
